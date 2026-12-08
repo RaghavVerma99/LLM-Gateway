@@ -2,6 +2,7 @@ mod config;
 mod proxy;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{routing::{get, post}, Router};
 use tracing::info;
@@ -24,6 +25,7 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(Config::from_env()?);
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
         .build()?;
 
     let state = AppState {
