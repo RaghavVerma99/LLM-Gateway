@@ -17,6 +17,10 @@ impl Config {
             anyhow::bail!("UPSTREAM_API_KEY must not be empty");
         }
 
+        let upstream_base_url = env::var("UPSTREAM_BASE_URL")
+            .unwrap_or_else(|_| "https://api.openai.com".to_string());
+        let upstream_base_url = normalize_base_url(&upstream_base_url);
+
         let timeout_secs: u64 = env::var("UPSTREAM_TIMEOUT_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -24,8 +28,7 @@ impl Config {
 
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
-            upstream_base_url: env::var("UPSTREAM_BASE_URL")
-                .unwrap_or_else(|_| "https://api.openai.com".to_string()),
+            upstream_base_url,
             upstream_api_key,
             request_timeout: Duration::from_secs(timeout_secs),
         })
