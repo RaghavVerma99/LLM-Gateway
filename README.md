@@ -206,6 +206,7 @@ curl http://localhost:8080/v1/chat/completions \
 - **Base URL normalization.** `UPSTREAM_BASE_URL` accepts `.../`, `.../v1`, or `.../v1/chat/completions` and normalizes to the provider root.
 - **No auth/rate limits/budgets yet.** Planned for Phase 2.
 - **No fallback/caching yet.** Planned for Phase 4.
+- **Key naming (future ref):** `UPSTREAM_API_KEY` is the *provider* key used by the gateway. Phase 2 will introduce gateway-issued *client* API keys; keep these concepts separate.
 
 ---
 
