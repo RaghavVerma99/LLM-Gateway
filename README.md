@@ -193,6 +193,7 @@ curl http://localhost:8080/v1/chat/completions \
 # 4. Test (streaming)
 curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
+  -N \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
 
