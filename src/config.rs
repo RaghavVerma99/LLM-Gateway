@@ -51,3 +51,23 @@ fn normalize_base_url(input: &str) -> String {
     let without_v1 = without_endpoint.strip_suffix("/v1").unwrap_or(without_endpoint);
     without_v1.trim_end_matches('/').to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_base_url;
+
+    #[test]
+    fn normalizes_common_base_url_forms() {
+        let cases = [
+            "https://api.openai.com",
+            "https://api.openai.com/",
+            "https://api.openai.com/v1",
+            "https://api.openai.com/v1/",
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions/",
+        ];
+        for input in cases {
+            assert_eq!(normalize_base_url(input), "https://api.openai.com", "input={input}");
+        }
+    }
+}
