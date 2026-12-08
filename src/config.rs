@@ -31,3 +31,20 @@ impl Config {
         })
     }
 }
+
+/// Normalize the provider base URL.
+///
+/// Accepts common forms:
+/// - https://api.openai.com
+/// - https://api.openai.com/
+/// - https://api.openai.com/v1
+/// - https://api.openai.com/v1/
+/// - https://api.openai.com/v1/chat/completions
+fn normalize_base_url(input: &str) -> String {
+    let trimmed = input.trim().trim_end_matches('/').to_string();
+    let without_endpoint = trimmed
+        .strip_suffix("/v1/chat/completions")
+        .unwrap_or(&trimmed);
+    let without_v1 = without_endpoint.strip_suffix("/v1").unwrap_or(without_endpoint);
+    without_v1.trim_end_matches('/').to_string()
+}
