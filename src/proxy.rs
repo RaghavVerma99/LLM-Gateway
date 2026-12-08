@@ -71,13 +71,6 @@ pub async fn chat_completions(
         (status, response_headers, body).into_response()
     } else {
         // Pass through the JSON response as-is.
-        let content_type = upstream
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("application/json")
-            .to_string();
-
         match upstream.bytes().await {
             Ok(bytes) => {
                 let mut response_headers = HeaderMap::new();
