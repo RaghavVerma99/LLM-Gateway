@@ -106,3 +106,16 @@ pub async fn chat_completions(
         }
     }
 }
+
+fn upstream_error(message: &str) -> Response {
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(serde_json::json!({
+            "error": {
+                "message": message,
+                "type": "upstream_error"
+            }
+        })),
+    )
+        .into_response()
+}
