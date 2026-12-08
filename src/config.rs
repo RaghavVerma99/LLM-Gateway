@@ -1,10 +1,12 @@
 use std::env;
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct Config {
     pub listen_addr: String,
     pub upstream_base_url: String,
     pub upstream_api_key: String,
+    pub request_timeout: Duration,
 }
 
 impl Config {
@@ -17,6 +19,7 @@ impl Config {
             upstream_base_url: env::var("UPSTREAM_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_string()),
             upstream_api_key,
+            request_timeout: Duration::from_secs(120),
         })
     }
 }
