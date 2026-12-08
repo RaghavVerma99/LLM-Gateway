@@ -13,6 +13,9 @@ impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let upstream_api_key = env::var("UPSTREAM_API_KEY")
             .map_err(|_| anyhow::anyhow!("UPSTREAM_API_KEY is required"))?;
+        if upstream_api_key.trim().is_empty() {
+            anyhow::bail!("UPSTREAM_API_KEY must not be empty");
+        }
 
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
