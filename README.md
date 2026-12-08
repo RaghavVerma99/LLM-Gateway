@@ -197,6 +197,16 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
 
+### Phase 1 notes / known limitations
+
+- **Single upstream only.** Provider is configured via `UPSTREAM_BASE_URL` + `UPSTREAM_API_KEY` (no per-user keys yet).
+- **Transparent proxy.** The request JSON is forwarded as-is; upstream response (including errors) is passed through with its status/content-type.
+- **Streaming passthrough.** SSE bytes are streamed through; client disconnect drops the upstream stream. Cost/usage on disconnect is not tracked yet (Phase 2/3).
+- **Timeouts.** Upstream connect timeout is 10s; total request timeout defaults to 120s (`UPSTREAM_TIMEOUT_SECS`).
+- **Base URL normalization.** `UPSTREAM_BASE_URL` accepts `.../`, `.../v1`, or `.../v1/chat/completions` and normalizes to the provider root.
+- **No auth/rate limits/budgets yet.** Planned for Phase 2.
+- **No fallback/caching yet.** Planned for Phase 4.
+
 ---
 
 ## 8. When Will It Be Considered Done?
