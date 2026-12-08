@@ -181,8 +181,8 @@ React + Vite + TypeScript
 cp .env.example .env
 # set UPSTREAM_API_KEY in .env
 
-# 2. Run
-export $(grep -v '^#' .env | xargs)
+# 2. Run (loads .env into the shell)
+set -a; source .env; set +a
 cargo run
 
 # 3. Test (non-streaming)
