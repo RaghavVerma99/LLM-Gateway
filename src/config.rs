@@ -70,4 +70,12 @@ mod tests {
             assert_eq!(normalize_base_url(input), "https://api.openai.com", "input={input}");
         }
     }
+
+    #[test]
+    fn preserves_non_openai_prefix_paths() {
+        assert_eq!(
+            normalize_base_url("https://example.com/proxy/v1"),
+            "https://example.com/proxy"
+        );
+    }
 }
