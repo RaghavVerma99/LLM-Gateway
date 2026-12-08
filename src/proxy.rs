@@ -20,7 +20,6 @@ pub struct AppState {
 
 pub async fn chat_completions(
     State(state): State<AppState>,
-    _headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Response {
     let stream = payload
