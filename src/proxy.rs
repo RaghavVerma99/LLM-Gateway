@@ -51,14 +51,19 @@ pub async fn chat_completions(
 
     let status = StatusCode::from_u16(upstream.status().as_u16())
         .unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or(if stream { "text/event-stream" } else { "application/json" })
+        .to_string();
 
     if stream {
-        // Pass through the SSE stream as-is.
+        // Pass through the upstream stream as-is (SSE on success, JSON on provider error).
         let mut response_headers = HeaderMap::new();
-        response_headers.insert(
-            "content-type",
-            HeaderValue::from_static("text/event-stream"),
-        );
+        if let Ok(value) = HeaderValue::from_str(&content_type) {
+            response_headers.insert("content-type", value);
+        }
         response_headers.insert("cache-control", HeaderValue::from_static("no-cache"));
         response_headers.insert("connection", HeaderValue::from_static("keep-alive"));
 
