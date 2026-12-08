@@ -45,16 +45,7 @@ pub async fn chat_completions(
         Ok(resp) => resp,
         Err(err) => {
             error!(error = %err, "upstream request failed");
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({
-                    "error": {
-                        "message": "failed to reach upstream provider",
-                        "type": "upstream_error"
-                    }
-                })),
-            )
-                .into_response();
+            return upstream_error("failed to reach upstream provider");
         }
     };
 
@@ -92,16 +83,7 @@ pub async fn chat_completions(
             }
             Err(err) => {
                 error!(error = %err, "failed to read upstream response body");
-                (
-                    StatusCode::BAD_GATEWAY,
-                    Json(serde_json::json!({
-                        "error": {
-                            "message": "failed to read upstream response",
-                            "type": "upstream_error"
-                        }
-                    })),
-                )
-                    .into_response()
+                upstream_error("failed to read upstream response")
             }
         }
     }
