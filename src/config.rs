@@ -17,12 +17,17 @@ impl Config {
             anyhow::bail!("UPSTREAM_API_KEY must not be empty");
         }
 
+        let timeout_secs: u64 = env::var("UPSTREAM_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120);
+
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             upstream_base_url: env::var("UPSTREAM_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_string()),
             upstream_api_key,
-            request_timeout: Duration::from_secs(120),
+            request_timeout: Duration::from_secs(timeout_secs),
         })
     }
 }
