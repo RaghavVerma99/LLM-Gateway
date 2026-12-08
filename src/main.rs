@@ -26,6 +26,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env()?);
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        .timeout(config.request_timeout)
         .build()?;
 
     let state = AppState {
