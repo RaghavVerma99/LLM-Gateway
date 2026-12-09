@@ -94,3 +94,10 @@ The edge of this project is being **the gateway that proves its bill stays right
 - Publish tests showing the budget limit holds under each failure.
 - Use a fake provider for the public demo so visitors cost nothing.
 
+---
+
+## 4. What Makes It Different
+
+> This space is crowded. Established gateways exist, and public Rust projects (llm-relay, rust-llm-gateway, AISIX) already describe failover, budgets and caching.
+> **A feature list alone will not make yours special.**
+
