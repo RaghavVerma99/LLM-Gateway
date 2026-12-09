@@ -73,3 +73,10 @@ Build a gateway that applications call through a single API, which guarantees:
 |---|---|---|
 | 1 | OpenAI-compatible chat completions with streaming (SSE) | ✅ Implemented |
 | 2 | Per-user API keys, rate limits and budgets | ✅ Implemented |
+| 3 | Reserve → settle budgets | ✅ Implemented |
+| 4 | Unconfirmed cost handling | ✅ Implemented |
+| 5 | Liveness/readiness endpoints | ✅ Implemented |
+
+### 3.2 Planned
+
+| # | Feature | Target phase |
