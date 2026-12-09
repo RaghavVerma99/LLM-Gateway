@@ -129,3 +129,10 @@ Make it **the gateway that proves its bill stays right when things fail**.
 | Streaming | futures (SSE usage scanner) |
 | Database | sqlx + Postgres (migrations in `migrations/`) |
 | Cache / rate limit | Redis |
+| Observability | tracing + tracing-subscriber + tower-http `TraceLayer` |
+| API types | serde / serde_json |
+| IDs / crypto | uuid, sha2, rand |
+
+### 5.2 Dashboard
+
+React + Vite + TypeScript
