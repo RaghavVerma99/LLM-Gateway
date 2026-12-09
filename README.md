@@ -213,3 +213,10 @@ React + Vite + TypeScript
 
 ### D13 — Budget window
 
+- **Decision:** Phase 2 budgets are **hard lifetime caps**; monthly reset/periods deferred to Phase 5.
+
+---
+
+## 7. Build Order & Operations
+
+### Phase status
