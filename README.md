@@ -206,3 +206,10 @@ React + Vite + TypeScript
 ### D11 — Client key storage
 
 - **Decision:** Client keys look like `sk-gw-<40 alphanumeric chars>`. Store only the **SHA-256 hash** plus a display prefix.
+
+### D12 — Health endpoints
+
+- **Decision:** Public `/healthz` (liveness) and `/readyz` (checks Postgres + Redis). Neither requires an API key.
+
+### D13 — Budget window
+
