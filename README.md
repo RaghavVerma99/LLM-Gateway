@@ -346,3 +346,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 │   ├── budget/                # Pricing, ledger, settlement guard
 │   ├── limits/                # Redis rate limits
 │   ├── provider/              # OpenAI-compatible upstream client
+│   ├── bin/gateway-admin.rs  # Admin CLI
+│   ├── config.rs, error.rs, lib.rs, main.rs, app.rs, state.rs, store/
+├── tests/                     # E2E proxy + Postgres ledger tests
+├── docker-compose.yml         # PostgreSQL + Redis
+├── Cargo.toml / .env.example / .gitignore
+└── README.md
+```
