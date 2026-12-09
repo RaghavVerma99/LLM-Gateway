@@ -157,3 +157,10 @@ React + Vite + TypeScript
 
 ## 6. Architecture & Key Decisions
 
+### D1 — Language: Rust
+
+- **Context:** Latency, safety, single-binary deployment.
+- **Options considered:** Go, Node.js, Rust.
+- **Decision:** **Rust**.
+- **Rationale:** Steadier latency under concurrent streaming, no GC pauses, cheap deployment.
+
