@@ -241,3 +241,10 @@ set -a; source .env; set +a
 
 # 3. Create a user, set a budget, issue an API key
 #    (money is micro-USD: 5_000_000 = $5.00)
+cargo run --bin gateway-admin -- create-user --email demo@example.com
+cargo run --bin gateway-admin -- set-budget --user-id <USER_UUID> --micro 5000000
+cargo run --bin gateway-admin -- create-key  --user-id <USER_UUID> --name demo
+#    copy the printed api_key (sk-gw-...); it is shown only once
+
+# 4. Run the gateway (migrations run automatically on startup)
+cargo run
