@@ -80,3 +80,10 @@ Build a gateway that applications call through a single API, which guarantees:
 ### 3.2 Planned
 
 | # | Feature | Target phase |
+|---|---|---|
+| 3 | Two providers with timeouts, retries and fallback | Phase 4 |
+| 4 | Exact-match response cache, per-user scoped | Phase 4 |
+| 5 | Token, cost and latency dashboard | Phase 5 |
+
+### 3.3 Differentiator: cost accuracy under failure
+
