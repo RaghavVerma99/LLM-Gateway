@@ -1,0 +1,211 @@
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::{
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+use llm_gateway::app::build_router;
+use llm_gateway::config::{AuthMode, Config};
+use llm_gateway::state::AppState;
+
+#[derive(Clone)]
+struct FakeState {
+    last_payload: Arc<Mutex<Option<Value>>>,
+}
+
+async fn fake_chat(State(state): State<FakeState>, Json(payload): Json<Value>) -> Response {
+    *state.last_payload.lock().unwrap() = Some(payload.clone());
+
+    let stream = payload
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    if stream {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        (
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            body.to_string(),
+        )
+            .into_response()
+    } else {
+        Json(json!({
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "fake-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hi"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+        }))
+        .into_response()
+    }
+}
+
+async fn spawn(app: Router) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    addr
+}
+
+fn test_config(upstream_base_url: String) -> Config {
+    Config {
+        listen_addr: "127.0.0.1:0".to_string(),
+        upstream_base_url,
+        upstream_api_key: "test-upstream-key".to_string(),
+        connect_timeout: Duration::from_secs(5),
+        read_timeout: Duration::from_secs(30),
+        max_body_bytes: 10 * 1024 * 1024,
+        auth_mode: AuthMode::Disabled,
+        default_max_tokens: 1024,
+        database_url: None,
+        redis_url: None,
+    }
+}
+
+async fn start_gateway(upstream_base_url: String) -> SocketAddr {
+    let config = Arc::new(test_config(upstream_base_url));
+    let client = reqwest::Client::builder()
+        .connect_timeout(config.connect_timeout)
+        .read_timeout(config.read_timeout)
+        .build()
+        .unwrap();
+
+    let state = AppState {
+        config,
+        client,
+        stores: None,
+    };
+
+    spawn(build_router(state)).await
+}
+
+#[tokio::test]
+async fn proxies_non_streaming_completion_and_preserves_usage() {
+    let last_payload = Arc::new(Mutex::new(None));
+    let fake = spawn(
+        Router::new()
+            .route("/v1/chat/completions", post(fake_chat))
+            .with_state(FakeState {
+                last_payload: last_payload.clone(),
+            }),
+    )
+    .await;
+
+    let gateway = start_gateway(format!("http://{fake}")).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({
+            "model": "fake-model",
+            "messages": [{"role": "user", "content": "Hello"}],
+            "stream": false
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["usage"]["prompt_tokens"], 3);
+    assert_eq!(body["usage"]["completion_tokens"], 2);
+
+    // Gateway should have injected a default max_tokens.
+    let sent = last_payload.lock().unwrap().clone().unwrap();
+    assert_eq!(sent["max_tokens"], 1024);
+}
+
+#[tokio::test]
+async fn proxies_sse_stream_and_requests_usage_in_final_chunk() {
+    let last_payload = Arc::new(Mutex::new(None));
+    let fake = spawn(
+        Router::new()
+            .route("/v1/chat/completions", post(fake_chat))
+            .with_state(FakeState {
+                last_payload: last_payload.clone(),
+            }),
+    )
+    .await;
+
+    let gateway = start_gateway(format!("http://{fake}")).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({
+            "model": "fake-model",
+            "messages": [{"role": "user", "content": "Hello"}],
+            "stream": true
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/event-stream")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
+        Some("no")
+    );
+
+    let body = response.text().await.unwrap();
+    assert!(body.contains("data:"), "body={body}");
+    assert!(body.contains("\"usage\""), "body={body}");
+
+    let sent = last_payload.lock().unwrap().clone().unwrap();
+    assert_eq!(sent["stream_options"]["include_usage"], true);
+}
+
+#[tokio::test]
+async fn rejects_unknown_models_before_calling_upstream() {
+    let last_payload = Arc::new(Mutex::new(None));
+    let fake = spawn(
+        Router::new()
+            .route("/v1/chat/completions", post(fake_chat))
+            .with_state(FakeState {
+                last_payload: last_payload.clone(),
+            }),
+    )
+    .await;
+
+    let gateway = start_gateway(format!("http://{fake}")).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({
+            "model": "no-such-model",
+            "messages": [{"role": "user", "content": "Hello"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 400);
+    assert!(last_payload.lock().unwrap().is_none());
+}
