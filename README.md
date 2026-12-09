@@ -353,3 +353,7 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 ├── Cargo.toml / .env.example / .gitignore
 └── README.md
 ```
+
+---
+
+**License / ownership:** Raghav — LLM Gateway project.
