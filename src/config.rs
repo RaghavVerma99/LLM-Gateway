@@ -40,8 +40,8 @@ impl Config {
             anyhow::bail!("UPSTREAM_API_KEY must not be empty");
         }
 
-        let upstream_base_url = env::var("UPSTREAM_BASE_URL")
-            .unwrap_or_else(|_| "https://api.openai.com".to_string());
+        let upstream_base_url =
+            env::var("UPSTREAM_BASE_URL").unwrap_or_else(|_| "https://api.openai.com".to_string());
         let upstream_base_url = normalize_base_url(&upstream_base_url);
 
         let auth_mode = match env::var("AUTH_MODE").as_deref() {
@@ -50,7 +50,9 @@ impl Config {
             Ok(other) => anyhow::bail!("AUTH_MODE must be 'required' or 'off', got {other:?}"),
         };
 
-        let database_url = env::var("DATABASE_URL").ok().filter(|v| !v.trim().is_empty());
+        let database_url = env::var("DATABASE_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
         let redis_url = env::var("REDIS_URL").ok().filter(|v| !v.trim().is_empty());
 
         if auth_mode == AuthMode::Required {
@@ -100,7 +102,9 @@ fn normalize_base_url(input: &str) -> String {
     let without_endpoint = trimmed
         .strip_suffix("/v1/chat/completions")
         .unwrap_or(&trimmed);
-    let without_v1 = without_endpoint.strip_suffix("/v1").unwrap_or(without_endpoint);
+    let without_v1 = without_endpoint
+        .strip_suffix("/v1")
+        .unwrap_or(without_endpoint);
     without_v1.trim_end_matches('/').to_string()
 }
 
@@ -119,7 +123,11 @@ mod tests {
             "https://api.openai.com/v1/chat/completions/",
         ];
         for input in cases {
-            assert_eq!(normalize_base_url(input), "https://api.openai.com", "input={input}");
+            assert_eq!(
+                normalize_base_url(input),
+                "https://api.openai.com",
+                "input={input}"
+            );
         }
     }
 

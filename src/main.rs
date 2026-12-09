@@ -1,31 +1,12 @@
-mod config;
-mod proxy;
-
 use std::sync::Arc;
 
-use axum::{
-    extract::DefaultBodyLimit,
-    http::HeaderName,
-    routing::{get, post},
-    Router,
-};
-use tower_http::{
-    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
-    trace::TraceLayer,
-};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::Config;
-use crate::proxy::{chat_completions, AppState};
-
-async fn healthz() -> &'static str {
-    "ok"
-}
-
-async fn readyz() -> &'static str {
-    "ready"
-}
+use llm_gateway::app::build_router;
+use llm_gateway::config::Config;
+use llm_gateway::state::AppState;
+use llm_gateway::store;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -36,6 +17,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Arc::new(Config::from_env()?);
+
+    let stores = store::connect(&config).await?;
+    if let Some(stores) = &stores {
+        store::migrate(stores).await?;
+    }
+
     let client = reqwest::Client::builder()
         .connect_timeout(config.connect_timeout)
         // Per-read timeout: SSE generations can run for minutes, so a total
@@ -46,18 +33,10 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         client,
         config: config.clone(),
+        stores: stores.map(Arc::new),
     };
 
-    let request_id_header = HeaderName::from_static("x-request-id");
-    let app = Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
-        .route("/v1/chat/completions", post(chat_completions))
-        .layer(DefaultBodyLimit::max(config.max_body_bytes))
-        .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
-        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
-        .layer(TraceLayer::new_for_http())
-        .with_state(state);
+    let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(&config.listen_addr).await?;
     info!(

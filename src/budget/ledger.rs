@@ -1,0 +1,208 @@
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::error::AppError;
+
+/// A successful budget reservation. The row in `usage_ledger` is the audit
+/// trail; the `budgets` row holds the running reserved/spent totals.
+#[derive(Clone, Debug)]
+pub struct Reservation {
+    pub ledger_id: Uuid,
+    pub user_id: Uuid,
+    pub reserved_micro: i64,
+}
+
+#[derive(Clone)]
+pub struct Ledger {
+    pool: PgPool,
+}
+
+impl Ledger {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Atomically reserve budget for one request.
+    ///
+    /// The single UPDATE — with the affordability check in its WHERE clause —
+    /// is what makes parallel requests unable to overspend: Postgres serializes
+    /// concurrent updates to the same budget row.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn reserve(
+        &self,
+        user_id: Uuid,
+        api_key_id: Option<Uuid>,
+        request_id: &str,
+        model: &str,
+        provider: &str,
+        prompt_tokens: i64,
+        reserved_micro: i64,
+    ) -> Result<Reservation, AppError> {
+        let ledger_id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO usage_ledger
+                (id, request_id, user_id, api_key_id, model, provider,
+                 prompt_tokens, reserved_micro, status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved')
+            "#,
+        )
+        .bind(ledger_id)
+        .bind(request_id)
+        .bind(user_id)
+        .bind(api_key_id)
+        .bind(model)
+        .bind(provider)
+        .bind(prompt_tokens)
+        .bind(reserved_micro)
+        .execute(&mut *tx)
+        .await?;
+
+        let updated = sqlx::query(
+            r#"
+            UPDATE budgets
+            SET reserved_micro = reserved_micro + $2,
+                updated_at = now()
+            WHERE user_id = $1
+              AND reserved_micro + spent_micro + $2 <= limit_micro
+            "#,
+        )
+        .bind(user_id)
+        .bind(reserved_micro)
+        .execute(&mut *tx)
+        .await?;
+
+        if updated.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Err(AppError::InsufficientBudget);
+        }
+
+        tx.commit().await?;
+
+        Ok(Reservation {
+            ledger_id,
+            user_id,
+            reserved_micro,
+        })
+    }
+
+    /// Convert a reservation into actual spend once usage is known.
+    pub async fn settle(
+        &self,
+        reservation: &Reservation,
+        actual_micro: i64,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            UPDATE usage_ledger
+            SET status = 'settled',
+                actual_micro = $2,
+                prompt_tokens = $3,
+                completion_tokens = $4,
+                settled_at = now()
+            WHERE id = $1 AND status = 'reserved'
+            "#,
+        )
+        .bind(reservation.ledger_id)
+        .bind(actual_micro)
+        .bind(prompt_tokens)
+        .bind(completion_tokens)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE budgets
+            SET reserved_micro = GREATEST(reserved_micro - $2, 0),
+                spent_micro = spent_micro + GREATEST($3, 0),
+                updated_at = now()
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(reservation.user_id)
+        .bind(reservation.reserved_micro)
+        .bind(actual_micro)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The provider never reported usage (client disconnect, timeout, crash).
+    /// Charge the reserved amount and flag it — never silently free it.
+    pub async fn unconfirmed(&self, reservation: &Reservation) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            UPDATE usage_ledger
+            SET status = 'unconfirmed',
+                actual_micro = reserved_micro,
+                settled_at = now()
+            WHERE id = $1 AND status = 'reserved'
+            "#,
+        )
+        .bind(reservation.ledger_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE budgets
+            SET reserved_micro = GREATEST(reserved_micro - $2, 0),
+                spent_micro = spent_micro + $2,
+                updated_at = now()
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(reservation.user_id)
+        .bind(reservation.reserved_micro)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Request failed before the provider consumed anything; give it back.
+    pub async fn release(&self, reservation: &Reservation, reason: &str) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            UPDATE usage_ledger
+            SET status = 'released',
+                error = $2,
+                settled_at = now()
+            WHERE id = $1 AND status = 'reserved'
+            "#,
+        )
+        .bind(reservation.ledger_id)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE budgets
+            SET reserved_micro = GREATEST(reserved_micro - $2, 0),
+                updated_at = now()
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(reservation.user_id)
+        .bind(reservation.reserved_micro)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+}
