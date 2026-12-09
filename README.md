@@ -66,3 +66,10 @@ Build a gateway that applications call through a single API, which guarantees:
 ---
 
 ## 3. Features
+
+### 3.1 Implemented
+
+| # | Feature | Status |
+|---|---|---|
+| 1 | OpenAI-compatible chat completions with streaming (SSE) | ✅ Implemented |
+| 2 | Per-user API keys, rate limits and budgets | ✅ Implemented |
