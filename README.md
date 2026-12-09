@@ -171,3 +171,10 @@ React + Vite + TypeScript
 ### D3 — Database: Postgres via sqlx
 
 - **Decision:** **Postgres + sqlx** with migrations.
+
+### D4 — Cache: Redis
+
+- **Decision:** **Redis** (rate-limit counters; cache planned for Phase 4).
+
+### D5 — Auth / API shape
+
