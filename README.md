@@ -234,3 +234,10 @@ React + Vite + TypeScript
 ```bash
 # 1. Start Postgres + Redis
 docker compose up -d
+
+# 2. Configure
+cp .env.example .env        # set UPSTREAM_API_KEY
+set -a; source .env; set +a
+
+# 3. Create a user, set a budget, issue an API key
+#    (money is micro-USD: 5_000_000 = $5.00)
