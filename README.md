@@ -290,3 +290,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - `tests/ledger_pg.rs` — Postgres ledger: parallel reservations cannot overspend; settle/unconfirmed/release behave correctly.
 
 ### Phase 2 notes / known limitations
+
+- Single upstream only; provider selection/fallback is Phase 4.
+- Rate limits are RPM only (fixed window); token-per-minute limits deferred; spend is bounded by the budget ledger.
+- Budgets are lifetime caps (monthly periods deferred).
+- Prompt tokens are estimated from payload bytes; settlement uses provider-reported usage.
+- Price table is hardcoded; add models there or reject the request.
+- Streamed settlement runs when the stream ends; dropped streams mark the row `unconfirmed`.
