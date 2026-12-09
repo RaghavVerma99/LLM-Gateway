@@ -344,6 +344,7 @@ cargo test --test fake_provider
 - Failure modes are driven through the fake provider's admin endpoints; the gateway relays upstream status/body.
 - Mid-stream failure exercises the no-usage → unconfirmed path; `error` before response exercises release/502 handling.
 - The `ok` mode is used for the public demo so visitors cost nothing.
+- The fake provider runs with `FAKE_PORT` (default `9999`) and is wired into the gateway via `UPSTREAM_BASE_URL`.
 
 ## 8. Completion Criteria
 
