@@ -304,3 +304,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 
 ## 8. Completion Criteria
 
+### MVP — done when
+
+- [x] Gateway proxies one provider with streaming end-to-end (Phase 1).
+- [x] Per-user API keys, rate limits, budgets functional (Phase 2).
+- [ ] Budget ledger holds under failure scenarios (fake provider tests) — Phase 3.
+
+### Public demo / interview bar — done when
