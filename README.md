@@ -136,3 +136,10 @@ Make it **the gateway that proves its bill stays right when things fail**.
 ### 5.2 Dashboard
 
 React + Vite + TypeScript
+
+### 5.3 Infrastructure & Tooling
+
+- Docker + docker-compose (PostgreSQL, Redis)
+- `cargo test` + integration tests with a fake upstream
+
+### 5.4 Why Rust
