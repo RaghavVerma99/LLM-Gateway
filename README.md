@@ -227,3 +227,10 @@ React + Vite + TypeScript
 | 2 | Keys, limits and the budget ledger | ✅ Implemented |
 | 3 | Fake provider and failure tests | 🚧 Next |
 | 4 | Fallback and caching | Pending |
+| 5 | Dashboard, break-it panel and deployment | Pending |
+
+### How to run (Phase 2)
+
+```bash
+# 1. Start Postgres + Redis
+docker compose up -d
