@@ -297,3 +297,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - Prompt tokens are estimated from payload bytes; settlement uses provider-reported usage.
 - Price table is hardcoded; add models there or reject the request.
 - Streamed settlement runs when the stream ends; dropped streams mark the row `unconfirmed`.
+- `AUTH_MODE=off` is insecure and intended for local demo/tests.
+- No caching, no fallback, no dashboard yet — Phases 4–5.
+
+---
+
+## 8. Completion Criteria
+
