@@ -389,6 +389,7 @@ cargo test --test fake_provider
 │   ├── budget/                # Pricing, ledger, settlement guard
 │   ├── limits/                # Redis rate limits
 │   ├── provider/              # OpenAI-compatible upstream client
+│   ├── fake/                  # Fake provider with failure injection
 │   ├── bin/gateway-admin.rs  # Admin CLI
 │   ├── config.rs, error.rs, lib.rs, main.rs, app.rs, state.rs, store/
 ├── tests/                     # E2E proxy + Postgres ledger tests
