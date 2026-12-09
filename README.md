@@ -318,3 +318,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - [ ] Fake provider used so demo costs nothing.
 
 ### Shippable product — done when
+
+- [ ] Multi-provider support beyond demo pair.
+- [ ] Full token / cost / latency dashboard.
+- [ ] Production deployment (Docker, Postgres, Redis, monitoring).
+
+---
+
