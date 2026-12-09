@@ -31,3 +31,10 @@ Applications call **one API**, and the gateway handles API keys, rate limits, bu
 app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──▶ provider A
                                                           └──▶ provider B (fallback)
 ```
+
+**One API in, one API out.** Every application gets a single controlled entry point instead of managing provider SDKs, keys, retry logic and spend tracking itself.
+
+### Goals
+
+- **Auth** → per-user API keys
+- **Limits** → rate limits
