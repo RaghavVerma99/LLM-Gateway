@@ -339,3 +339,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 
 ```
 .
+├── migrations/               # SQL migrations (PostgreSQL)
+├── src/
+│   ├── api/                   # Chat completions endpoint + SSE stream
+│   ├── auth/                  # API key authentication
+│   ├── budget/                # Pricing, ledger, settlement guard
+│   ├── limits/                # Redis rate limits
+│   ├── provider/              # OpenAI-compatible upstream client
