@@ -220,3 +220,10 @@ React + Vite + TypeScript
 ## 7. Build Order & Operations
 
 ### Phase status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Proxy one provider with streaming | ✅ Implemented |
+| 2 | Keys, limits and the budget ledger | ✅ Implemented |
+| 3 | Fake provider and failure tests | 🚧 Next |
+| 4 | Fallback and caching | Pending |
