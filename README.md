@@ -101,3 +101,10 @@ The edge of this project is being **the gateway that proves its bill stays right
 > This space is crowded. Established gateways exist, and public Rust projects (llm-relay, rust-llm-gateway, AISIX) already describe failover, budgets and caching.
 > **A feature list alone will not make yours special.**
 
+### Differentiation Strategy
+
+Make it **the gateway that proves its bill stays right when things fail**.
+
+- Reserve money before each call, then settle the actual cost afterwards.
+- Handle messy cases: client disconnects mid-stream, provider timeouts, server crashes, retries that run twice → mark cost *"unconfirmed"*.
+- Add a live **"break it" panel**: a visitor kills a provider or fires 500 requests and watches fallback + budget ledger react.
