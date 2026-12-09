@@ -115,3 +115,10 @@ Make it **the gateway that proves its bill stays right when things fail**.
 - Budgets aren't new — the edge is **visible proof**, which also gives much to discuss in interviews.
 - The public demo uses a **fake provider**, so visitors cost you nothing.
 
+---
+
+## 5. Tech Stack
+
+### 5.1 Gateway (Rust)
+
+| Layer | Tool |
