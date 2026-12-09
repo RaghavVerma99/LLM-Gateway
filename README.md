@@ -258,6 +258,21 @@ curl http://localhost:8080/v1/chat/completions \
 
 **Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only `UPSTREAM_API_KEY`, then run `cargo run`. For local demos/tests only — never expose publicly.
 
+**Phase 3 fake provider flow:**
+
+```bash
+# Terminal 1 — fake provider (failure injection)
+FAKE_PORT=9999 cargo run --bin fake_provider
+
+# Terminal 2 — gateway pointed at the fake provider
+set -a; source .env; set +a
+UPSTREAM_BASE_URL=http://127.0.0.1:9999 LISTEN_ADDR=127.0.0.1:18090 cargo run
+
+# Control failures
+curl -X POST http://127.0.0.1:9999/__admin/failure -H 'content-type: application/json' -d '{"mode":"error"}'
+curl -X POST http://127.0.0.1:9999/__admin/reset -H 'content-type: application/json' -d '{"mode":"ok"}'
+```
+
 ### Fake provider & failure injection (Phase 3)
 
 A built-in fake provider (`src/fake/`, binary `fake_provider`) provides an
