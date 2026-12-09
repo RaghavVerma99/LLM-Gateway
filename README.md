@@ -52,3 +52,10 @@ app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──
 - Every application needs its own keys, rate limits and retry/fallback logic.
 - Nobody knows how much a request costs until after the fact.
 - Failures mid-stream are handled inconsistently.
+
+### Goals
+
+Build a gateway that applications call through a single API, which guarantees:
+
+- Controlled API-key authentication.
+- Rate limiting.
