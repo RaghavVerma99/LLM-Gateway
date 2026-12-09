@@ -24,3 +24,10 @@
 ## 1. Project Overview
 
 An LLM Gateway sits between applications and model providers.
+
+Applications call **one API**, and the gateway handles API keys, rate limits, budgets, caching and failures.
+
+```
+app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──▶ provider A
+                                                          └──▶ provider B (fallback)
+```
