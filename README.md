@@ -122,3 +122,10 @@ Make it **the gateway that proves its bill stays right when things fail**.
 ### 5.1 Gateway (Rust)
 
 | Layer | Tool |
+|---|---|
+| Async runtime | tokio |
+| HTTP server | axum |
+| HTTP client | reqwest (connect + per-read timeout) |
+| Streaming | futures (SSE usage scanner) |
+| Database | sqlx + Postgres (migrations in `migrations/`) |
+| Cache / rate limit | Redis |
