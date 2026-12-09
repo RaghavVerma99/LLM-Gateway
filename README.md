@@ -38,3 +38,10 @@ app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──
 
 - **Auth** → per-user API keys
 - **Limits** → rate limits
+- **Budget** → hard spend caps
+- **Cache** → exact-match response cache
+- **Route** → provider fallback on failure
+
+---
+
+## 2. Problem & Goals
