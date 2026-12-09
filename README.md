@@ -269,3 +269,10 @@ Prices: `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models are
 
 ### HTTP responses
 
+| Status | Meaning |
+|---|---|
+| 401 | Missing/invalid gateway API key |
+| 402 | Insufficient remaining budget (`budget_exceeded`) |
+| 429 | Per-minute rate limit exceeded (with `Retry-After`) |
+| 400 | Invalid request or unpriced/unknown model |
+| 502 | Upstream provider unreachable/errored |
