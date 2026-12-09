@@ -317,6 +317,8 @@ cargo test
 # Postgres-backed ledger tests (skipped without TEST_DATABASE_URL):
 TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
   cargo test --test ledger_pg
+# Fake provider failure injection tests (Phase 3):
+cargo test --test fake_provider
 ```
 
 - `tests/e2e_proxy.rs` — gateway vs fake upstream: SSE passthrough, `include_usage` injection, unknown-model rejection.
