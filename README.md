@@ -332,3 +332,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - Monthly budget periods.
 - Multi-tenant cache isolation.
 - Provider-specific streaming quirks.
+
+---
+
+## 10. Repository Layout
+
+```
+.
