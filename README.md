@@ -87,3 +87,10 @@ Build a gateway that applications call through a single API, which guarantees:
 
 ### 3.3 Differentiator: cost accuracy under failure
 
+The edge of this project is being **the gateway that proves its bill stays right when things fail**:
+
+- Reserve money before each call, then settle the actual cost afterwards — parallel requests cannot overspend.
+- Handle messy cases: client disconnects mid-stream, provider timeouts, server crashes, retries that run twice → mark cost *"unconfirmed"*.
+- Publish tests showing the budget limit holds under each failure.
+- Use a fake provider for the public demo so visitors cost nothing.
+
