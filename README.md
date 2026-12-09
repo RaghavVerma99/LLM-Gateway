@@ -59,3 +59,10 @@ Build a gateway that applications call through a single API, which guarantees:
 
 - Controlled API-key authentication.
 - Rate limiting.
+- Hard budget caps.
+- Provider failover.
+- Failure-safe spend accounting.
+
+---
+
+## 3. Features
