@@ -45,3 +45,10 @@ app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──
 ---
 
 ## 2. Problem & Goals
+
+### Problem
+
+- Applications must embed provider SDKs directly.
+- Every application needs its own keys, rate limits and retry/fallback logic.
+- Nobody knows how much a request costs until after the fact.
+- Failures mid-stream are handled inconsistently.
