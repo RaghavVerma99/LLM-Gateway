@@ -178,3 +178,10 @@ React + Vite + TypeScript
 
 ### D5 — Auth / API shape
 
+- **Decision:** OpenAI-compatible surface (`/v1/chat/completions`), auth via `Authorization: Bearer <user-key>` (or `x-api-key`).
+
+### D6 — Budget strategy: reserve → settle
+
+- **Decision:** Reserve before call, settle after; mark unconfirmed on missing provider report.
+
+### D7 — Fallback strategy
