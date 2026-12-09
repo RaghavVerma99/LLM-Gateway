@@ -341,6 +341,7 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - Fake provider serves `fake-model` with deterministic failure modes (`ok` / `error` / `midstream`).
 - Failure modes are driven through the fake provider's admin endpoints; the gateway relays upstream status/body.
 - Mid-stream failure exercises the no-usage → unconfirmed path; `error` before response exercises release/502 handling.
+- The `ok` mode is used for the public demo so visitors cost nothing.
 
 ## 8. Completion Criteria
 
