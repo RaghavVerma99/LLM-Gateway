@@ -255,3 +255,10 @@ curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
+
+**Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only `UPSTREAM_API_KEY`, then run `cargo run`. For local demos/tests only — never expose publicly.
+
+### Budget lifecycle (the differentiator)
+
+1. **Reserve** — atomic `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize on the budget row, so they cannot overspend.
+2. **Settle** — after the call, actual `usage` from the provider replaces the reservation and moves into `spent_micro`.
