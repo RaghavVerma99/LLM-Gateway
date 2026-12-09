@@ -199,3 +199,10 @@ React + Vite + TypeScript
 - **Rationale:** Exact integer arithmetic, no float drift, cheap to index and aggregate.
 
 ### D10 — Rate limit: fixed window per key (RPM)
+
+- **Decision:** Fixed-window counter in Redis per `api_key_id` (`INCR` + `EXPIRE` in one Lua script).
+- **Rationale:** Atomic, one round-trip, easy to reason about.
+
+### D11 — Client key storage
+
+- **Decision:** Client keys look like `sk-gw-<40 alphanumeric chars>`. Store only the **SHA-256 hash** plus a display prefix.
