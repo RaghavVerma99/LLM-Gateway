@@ -143,3 +143,10 @@ React + Vite + TypeScript
 - `cargo test` + integration tests with a fake upstream
 
 ### 5.4 Why Rust
+
+| Advantage | In practice |
+|---|---|
+| No garbage collector | Steadier latency with many open streams |
+| Ownership and types | No data races in safe code, though logic races remain possible |
+| Small single binary | Easier, cheaper deployment |
+| Async with tokio | Many slow connections without a thread each |
