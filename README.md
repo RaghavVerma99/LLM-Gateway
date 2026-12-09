@@ -10,3 +10,10 @@
 
 1. [Project Overview](#1-project-overview)
 2. [Problem & Goals](#2-problem--goals)
+3. [Features](#3-features)
+4. [What Makes It Different](#4-what-makes-it-different)
+5. [Tech Stack](#5-tech-stack)
+6. [Architecture & Key Decisions](#6-architecture--key-decisions)
+7. [Build Order & Operations](#7-build-order--operations)
+8. [Completion Criteria](#8-completion-criteria)
+9. [Open Questions & Risks](#9-open-questions--risks)
