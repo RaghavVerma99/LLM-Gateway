@@ -17,3 +17,10 @@
 7. [Build Order & Operations](#7-build-order--operations)
 8. [Completion Criteria](#8-completion-criteria)
 9. [Open Questions & Risks](#9-open-questions--risks)
+10. [Repository Layout](#10-repository-layout)
+
+---
+
+## 1. Project Overview
+
+An LLM Gateway sits between applications and model providers.
