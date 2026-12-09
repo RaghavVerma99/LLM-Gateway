@@ -192,3 +192,10 @@ React + Vite + TypeScript
 
 - **Decision:** React dashboard; Docker + docker-compose.
 
+### D9 — Money unit: micro-USD (i64)
+
+- **Context:** Per-token costs are far below one cent (e.g. gpt-4o-mini input is ~$0.15 per 1M tokens).
+- **Decision:** Store all money as **integer micro-USD** (`1 USD = 1,000,000 µ$`), and prices as **µ$ per 1M tokens**.
+- **Rationale:** Exact integer arithmetic, no float drift, cheap to index and aggregate.
+
+### D10 — Rate limit: fixed window per key (RPM)
