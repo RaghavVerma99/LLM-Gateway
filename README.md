@@ -248,3 +248,10 @@ cargo run --bin gateway-admin -- create-key  --user-id <USER_UUID> --name demo
 
 # 4. Run the gateway (migrations run automatically on startup)
 cargo run
+
+# 5. Call it with the gateway-issued key
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-gw-..." \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
+```
