@@ -1,48 +1,40 @@
 # LLM Gateway
 
-A descriptive design document for an **LLM Gateway** — an API gateway that sits between applications and model providers, handling keys, limits, failures, caching and cost.
+**An API gateway between applications and model providers** — one API in, one API out, with keys, limits, failures, caching and cost handled by the gateway.
+
+**Implementation status:** Phases 1–2 implemented (provider proxy + auth / rate limits / budget ledger). Phase 3 (fake provider & failure injection) is next.
 
 ---
 
 ## Table of Contents
 
 1. [Project Overview](#1-project-overview)
-2. [Problem & Goal](#2-problem--goal)
-3. [Features Delivered](#3-features-delivered)
+2. [Problem & Goals](#2-problem--goals)
+3. [Features](#3-features)
 4. [What Makes It Different](#4-what-makes-it-different)
 5. [Tech Stack](#5-tech-stack)
 6. [Architecture & Key Decisions](#6-architecture--key-decisions)
-7. [Build Order](#7-build-order)
-8. [When Will It Be Considered Done](#8-when-will-it-be-considered-done)
+7. [Build Order & Operations](#7-build-order--operations)
+8. [Completion Criteria](#8-completion-criteria)
+9. [Open Questions & Risks](#9-open-questions--risks)
+10. [Repository Layout](#10-repository-layout)
 
 ---
 
 ## 1. Project Overview
 
-An LLM Gateway sits between your apps and model providers.
+An LLM Gateway sits between applications and model providers.
 
-Apps call **one API**, and the gateway handles keys, limits, failures and cost.
+Applications call **one API**, and the gateway handles API keys, rate limits, budgets, caching and failures.
 
 ```
 app ──▶ GATEWAY: auth → rate limit → budget → cache → route ──▶ provider A
                                                           └──▶ provider B (fallback)
 ```
 
-**One API in, one API out.** Every application gets a single controlled entry
-point instead of managing provider SDKs, keys, retry logic and spend tracking itself.
+**One API in, one API out.** Every application gets a single controlled entry point instead of managing provider SDKs, keys, retry logic and spend tracking itself.
 
----
-
-## 2. Problem & Goal
-
-### Problem
-- Apps must embed provider SDKs directly.
-- Every app needs its own keys, rate limits and retry/fallback logic.
-- Nobody knows how much a request costs until after the fact.
-- Failures mid-stream are handled inconsistently.
-
-### Goal
-Build a gateway that apps call with one API, and which guarantees:
+### Goals
 
 - **Auth** → per-user API keys
 - **Limits** → rate limits
@@ -52,36 +44,66 @@ Build a gateway that apps call with one API, and which guarantees:
 
 ---
 
-## 3. Features Delivered
+## 2. Problem & Goals
 
-### 3.1 Core Features
+### Problem
+
+- Applications must embed provider SDKs directly.
+- Every application needs its own keys, rate limits and retry/fallback logic.
+- Nobody knows how much a request costs until after the fact.
+- Failures mid-stream are handled inconsistently.
+
+### Goals
+
+Build a gateway that applications call through a single API, which guarantees:
+
+- Controlled API-key authentication.
+- Rate limiting.
+- Hard budget caps.
+- Provider failover.
+- Failure-safe spend accounting.
+
+---
+
+## 3. Features
+
+### 3.1 Implemented
 
 | # | Feature | Status |
 |---|---|---|
-| 1 | OpenAI-compatible chat API with streaming (SSE) | ✅ Implemented |
+| 1 | OpenAI-compatible chat completions with streaming (SSE) | ✅ Implemented |
 | 2 | Per-user API keys, rate limits and budgets | ✅ Implemented |
-| 3 | Two providers with timeouts, retries and fallback | 🚧 Planned (Phase 4) |
-| 4 | Exact-match response cache, per-user scoped | 🚧 Planned (Phase 4) |
-| 5 | Token, cost and latency dashboard | 🚧 Planned (Phase 5) |
+| 3 | Reserve → settle budgets | ✅ Implemented |
+| 4 | Unconfirmed cost handling | ✅ Implemented |
+| 5 | Liveness/readiness endpoints | ✅ Implemented |
 
-### 3.2 Resilience Features (Differentiators)
+### 3.2 Planned
 
-| # | Feature | Status |
+| # | Feature | Target phase |
 |---|---|---|
-| 6 | **Reserve → settle budgets** — reserve before each call, settle actual cost afterwards; parallel requests cannot overspend. | ✅ Implemented |
-| 7 | **Unconfirmed cost handling** — mark cost *"unconfirmed"* when the provider doesn't report usage (client disconnect, timeout, crash, double retry). | ✅ Implemented (disconnect path + non-stream fallback) |
+| 3 | Two providers with timeouts, retries and fallback | Phase 4 |
+| 4 | Exact-match response cache, per-user scoped | Phase 4 |
+| 5 | Token, cost and latency dashboard | Phase 5 |
+
+### 3.3 Differentiator: cost accuracy under failure
+
+The edge of this project is being **the gateway that proves its bill stays right when things fail**:
+
+- Reserve money before each call, then settle the actual cost afterwards — parallel requests cannot overspend.
+- Handle messy cases: client disconnects mid-stream, provider timeouts, server crashes, retries that run twice → mark cost *"unconfirmed"*.
+- Publish tests showing the budget limit holds under each failure.
+- Use a fake provider for the public demo so visitors cost nothing.
 
 ---
 
 ## 4. What Makes It Different
 
-> This space is crowded. Established gateways exist, and public Rust projects
-> (llm-relay, rust-llm-gateway, AISIX) already describe failover, budgets and caching.
-> **A feature list alone won't make yours special.**
+> This space is crowded. Established gateways exist, and public Rust projects (llm-relay, rust-llm-gateway, AISIX) already describe failover, budgets and caching.
+> **A feature list alone will not make yours special.**
 
 ### Differentiation Strategy
 
-Make it **the gateway that proves its bill stays right when things fail.**
+Make it **the gateway that proves its bill stays right when things fail**.
 
 - Reserve money before each call, then settle the actual cost afterwards.
 - Handle messy cases: client disconnects mid-stream, provider timeouts, server crashes, retries that run twice → mark cost *"unconfirmed"*.
@@ -91,7 +113,7 @@ Make it **the gateway that proves its bill stays right when things fail.**
 ### Why This Is the Edge
 
 - Budgets aren't new — the edge is **visible proof**, which also gives much to discuss in interviews.
-- Public demo uses a **fake provider**, so visitors cost you nothing.
+- The public demo uses a **fake provider**, so visitors cost you nothing.
 
 ---
 
@@ -104,10 +126,10 @@ Make it **the gateway that proves its bill stays right when things fail.**
 | Async runtime | tokio |
 | HTTP server | axum |
 | HTTP client | reqwest (connect + per-read timeout) |
-| Streaming | tokio-stream / futures |
+| Streaming | futures (SSE usage scanner) |
 | Database | sqlx + Postgres (migrations in `migrations/`) |
 | Cache / rate limit | Redis |
-| Observability | tracing + tracing-subscriber + tower-http TraceLayer |
+| Observability | tracing + tracing-subscriber + tower-http `TraceLayer` |
 | API types | serde / serde_json |
 | IDs / crypto | uuid, sha2, rand |
 
@@ -117,8 +139,8 @@ React + Vite + TypeScript
 
 ### 5.3 Infrastructure & Tooling
 
-- Docker + docker-compose (gateway, Postgres, Redis)
-- `cargo test` + integration tests with fake provider
+- Docker + docker-compose (PostgreSQL, Redis)
+- `cargo test` + integration tests with a fake upstream
 
 ### 5.4 Why Rust
 
@@ -129,71 +151,83 @@ React + Vite + TypeScript
 | Small single binary | Easier, cheaper deployment |
 | Async with tokio | Many slow connections without a thread each |
 
-> Speed isn't a strong pitch by itself. Model replies often take seconds, so users
-> won't notice a few milliseconds saved.
+> Speed isn't a strong pitch by itself. Model replies often take seconds, so users won't notice a few milliseconds saved.
 
 ---
 
 ## 6. Architecture & Key Decisions
 
 ### D1 — Language: Rust
+
 - **Context:** Latency, safety, single-binary deployment.
 - **Options considered:** Go, Node.js, Rust.
 - **Decision:** **Rust**.
 - **Rationale:** Steadier latency under concurrent streaming, no GC pauses, cheap deployment.
 
 ### D2 — Web framework: axum
+
 - **Decision:** **axum** (tokio-native, tower ecosystem, good SSE story).
 
 ### D3 — Database: Postgres via sqlx
+
 - **Decision:** **Postgres + sqlx** with migrations.
 
 ### D4 — Cache: Redis
-- **Decision:** **Redis** (cache + rate-limit counters).
+
+- **Decision:** **Redis** (rate-limit counters; cache planned for Phase 4).
 
 ### D5 — Auth / API shape
+
 - **Decision:** OpenAI-compatible surface (`/v1/chat/completions`), auth via `Authorization: Bearer <user-key>` (or `x-api-key`).
 
 ### D6 — Budget strategy: reserve → settle
+
 - **Decision:** Reserve before call, settle after; mark unconfirmed on missing provider report.
 
 ### D7 — Fallback strategy
+
 - **Decision:** Ordered provider chain (A → B) with per-provider timeout + retry + fallback; future circuit breaker.
 
 ### D8 — Dashboard & Deployment
+
 - **Decision:** React dashboard; Docker + docker-compose.
 
 ### D9 — Money unit: micro-USD (i64)
+
 - **Context:** Per-token costs are far below one cent (e.g. gpt-4o-mini input is ~$0.15 per 1M tokens).
 - **Decision:** Store all money as **integer micro-USD** (`1 USD = 1,000,000 µ$`), and prices as **µ$ per 1M tokens**.
 - **Rationale:** Exact integer arithmetic, no float drift, cheap to index and aggregate.
 
 ### D10 — Rate limit: fixed window per key (RPM)
+
 - **Decision:** Fixed-window counter in Redis per `api_key_id` (`INCR` + `EXPIRE` in one Lua script).
-- **Rationale:** Atomic, one round-trip, easy to reason about. Token-per-minute limiting is deferred; hard spend caps are enforced by the budget ledger anyway.
+- **Rationale:** Atomic, one round-trip, easy to reason about.
 
 ### D11 — Client key storage
+
 - **Decision:** Client keys look like `sk-gw-<40 alphanumeric chars>`. Store only the **SHA-256 hash** plus a display prefix.
-- **Rationale:** Keys have high entropy, so a fast hash is appropriate; the raw key is shown once at creation and is not recoverable.
 
 ### D12 — Health endpoints
+
 - **Decision:** Public `/healthz` (liveness) and `/readyz` (checks Postgres + Redis). Neither requires an API key.
 
 ### D13 — Budget window
-- **Decision:** Phase 2 budgets are **hard lifetime caps**; monthly reset/periods are deferred to Phase 5.
-- **Rationale:** Avoids reset-vs-in-flight-reservation races while the core ledger is being proven.
+
+- **Decision:** Phase 2 budgets are **hard lifetime caps**; monthly reset/periods deferred to Phase 5.
 
 ---
 
-## 7. Build Order
+## 7. Build Order & Operations
 
-| Phase | Scope | Exit Criteria | Status |
-|---|---|---|---|
-| 1 | Proxy one provider with streaming | End-to-end chat completions + SSE pass-through works | **Implemented (baseline)** |
-| 2 | Keys, limits and the budget ledger | Auth, rate limits, budgets functional | **Implemented** (RPM + reserve/settle/unconfirmed) |
-| 3 | Fake provider and failure tests | Deterministic failure injection + budget tests pass | Next |
-| 4 | Fallback and caching | Provider fallback + per-user exact-match cache work | Pending |
-| 5 | Dashboard, break-it panel and deployment | Observability UI, break-it demo, Docker deploy | Pending |
+### Phase status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Proxy one provider with streaming | ✅ Implemented |
+| 2 | Keys, limits and the budget ledger | ✅ Implemented |
+| 3 | Fake provider and failure tests | 🚧 Next |
+| 4 | Fallback and caching | Pending |
+| 5 | Dashboard, break-it panel and deployment | Pending |
 
 ### How to run (Phase 2)
 
@@ -222,28 +256,16 @@ curl http://localhost:8080/v1/chat/completions \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
 
-`gateway-admin` reads `DATABASE_URL` from the environment (or `--database-url`).
-
-**Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only
-`UPSTREAM_API_KEY`, then run `cargo run`. This is for local demos/tests only —
-never expose it publicly.
+**Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only `UPSTREAM_API_KEY`, then run `cargo run`. For local demos/tests only — never expose publicly.
 
 ### Budget lifecycle (the differentiator)
 
-1. **Reserve** — before calling the provider, a single atomic
-   `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves the
-   worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize
-   on the budget row, so they cannot overspend.
-2. **Settle** — after the call, actual `usage` from the provider replaces the
-   reservation and moves into `spent_micro`.
-3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream,
-   timeout, crash, retry), the reservation is charged and the ledger row is
-   marked `unconfirmed`. Money is never silently freed.
-4. **Release** — if the upstream errors before consuming the request, the
-   reservation is returned and the row is marked `released`.
+1. **Reserve** — atomic `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize on the budget row, so they cannot overspend.
+2. **Settle** — after the call, actual `usage` from the provider replaces the reservation and moves into `spent_micro`.
+3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream, timeout, crash, retry), the reservation is charged and the ledger row is marked `unconfirmed`. Money is never silently freed.
+4. **Release** — if the upstream errors before consuming the request, the reservation is returned and the row is marked `released`.
 
-Prices are `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models
-are rejected before any reservation.
+Prices: `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models are rejected before any reservation.
 
 ### HTTP responses
 
@@ -264,48 +286,74 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
   cargo test --test ledger_pg
 ```
 
-`tests/ledger_pg.rs` proves 20 parallel reservations against a 1000 µ$ budget
-accept exactly 10 × 100 µ$, and that settle/unconfirmed/release move money
-correctly. `tests/e2e_proxy.rs` runs the gateway against a fake upstream and
-checks SSE passthrough, `include_usage` injection, and unknown-model rejection.
+- `tests/e2e_proxy.rs` — gateway vs fake upstream: SSE passthrough, `include_usage` injection, unknown-model rejection.
+- `tests/ledger_pg.rs` — Postgres ledger: parallel reservations cannot overspend; settle/unconfirmed/release behave correctly.
 
 ### Phase 2 notes / known limitations
 
-- **Single upstream only.** Provider selection/fallback is Phase 4.
-- **Rate limits are RPM only** (fixed window). Token-per-minute limits are deferred; spend is bounded by the budget ledger.
-- **Budgets are lifetime caps** (monthly periods deferred; see D13).
-- **Prompt tokens are estimated from payload bytes** (~4 bytes/token + 16, rounded up) for the reservation; settlement uses the provider's reported usage.
-- **Price table is hardcoded** in `src/budget/pricing.rs`; add models there or requests are rejected.
-- **Streamed settlement runs when the stream ends**; if the client disconnects, a spawned task marks the row `unconfirmed`.
-- **`AUTH_MODE=off` is insecure** and intended only for local demo/tests.
-- **No caching, no fallback, no dashboard yet** — Phases 4–5.
+- Single upstream only; provider selection/fallback is Phase 4.
+- Rate limits are RPM only (fixed window); token-per-minute limits deferred; spend is bounded by the budget ledger.
+- Budgets are lifetime caps (monthly periods deferred).
+- Prompt tokens are estimated from payload bytes; settlement uses provider-reported usage.
+- Price table is hardcoded; add models there or reject the request.
+- Streamed settlement runs when the stream ends; dropped streams mark the row `unconfirmed`.
+- `AUTH_MODE=off` is insecure and intended for local demo/tests.
+- No caching, no fallback, no dashboard yet — Phases 4–5.
 
 ---
 
-## 8. When Will It Be Considered Done?
+## 8. Completion Criteria
 
-### MVP — Done when:
-- [x] Gateway proxies one provider with streaming end-to-end (Phase 1 baseline implemented).
+### MVP — done when
+
+- [x] Gateway proxies one provider with streaming end-to-end (Phase 1).
 - [x] Per-user API keys, rate limits, budgets functional (Phase 2).
-- [ ] Budget ledger holds under failure scenarios (fake provider tests pass) — Phase 3.
-- [ ] Fallback + caching working — Phase 4.
+- [ ] Budget ledger holds under failure scenarios (fake provider tests) — Phase 3.
 
-### Public Demo / Interview Bar — Done when:
-- [ ] "Break it" panel works (kill provider, fire traffic, watch fallback + ledger).
+### Public demo / interview bar — done when
+
+- [ ] "Break it" panel works.
 - [ ] Cost always stays right under failures (reserve/settle + unconfirmed handling).
 - [ ] Failure-mode budget tests published.
 - [ ] Fake provider used so demo costs nothing.
 
-### Shippable Product — Done when:
+### Shippable product — done when
+
 - [ ] Multi-provider support beyond demo pair.
 - [ ] Full token / cost / latency dashboard.
 - [ ] Production deployment (Docker, Postgres, Redis, monitoring).
 
 ---
 
-## 9. Open Questions / Risks
+## 9. Open Questions & Risks
 
-- Rate-limit algorithm: token bucket vs sliding window?
+- Token-bucket vs sliding-window rate limits?
 - Circuit breaker timing for fallback chains?
-- Multi-tenant cache isolation details.
+- Monthly budget periods.
+- Multi-tenant cache isolation.
 - Provider-specific streaming quirks.
+
+---
+
+## 10. Repository Layout
+
+```
+.
+├── migrations/               # SQL migrations (PostgreSQL)
+├── src/
+│   ├── api/                   # Chat completions endpoint + SSE stream
+│   ├── auth/                  # API key authentication
+│   ├── budget/                # Pricing, ledger, settlement guard
+│   ├── limits/                # Redis rate limits
+│   ├── provider/              # OpenAI-compatible upstream client
+│   ├── bin/gateway-admin.rs  # Admin CLI
+│   ├── config.rs, error.rs, lib.rs, main.rs, app.rs, state.rs, store/
+├── tests/                     # E2E proxy + Postgres ledger tests
+├── docker-compose.yml         # PostgreSQL + Redis
+├── Cargo.toml / .env.example / .gitignore
+└── README.md
+```
+
+---
+
+**License / ownership:** Raghav — LLM Gateway project.
