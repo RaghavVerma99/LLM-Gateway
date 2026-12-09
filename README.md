@@ -58,18 +58,18 @@ Build a gateway that apps call with one API, and which guarantees:
 
 | # | Feature | Status |
 |---|---|---|
-| 1 | OpenAI-compatible chat API with streaming (SSE) | ✅ Planned |
-| 2 | Per-user API keys, rate limits and budgets | ✅ Planned |
-| 3 | Two providers with timeouts, retries and fallback | ✅ Planned |
-| 4 | Exact-match response cache, per-user scoped | ✅ Planned |
-| 5 | Token, cost and latency dashboard | ✅ Planned |
+| 1 | OpenAI-compatible chat API with streaming (SSE) | ✅ Implemented |
+| 2 | Per-user API keys, rate limits and budgets | ✅ Implemented |
+| 3 | Two providers with timeouts, retries and fallback | 🚧 Planned (Phase 4) |
+| 4 | Exact-match response cache, per-user scoped | 🚧 Planned (Phase 4) |
+| 5 | Token, cost and latency dashboard | 🚧 Planned (Phase 5) |
 
 ### 3.2 Resilience Features (Differentiators)
 
-| # | Feature | Description |
+| # | Feature | Status |
 |---|---|---|
-| 6 | **Reserve → settle budgets** | Reserve money before each call, settle actual cost afterwards. Parallel requests cannot overspend. |
-| 7 | **Unconfirmed cost handling** | Mark cost as *"unconfirmed"* when the provider doesn't report it (client disconnect, provider timeout, crash, double retry). |
+| 6 | **Reserve → settle budgets** — reserve before each call, settle actual cost afterwards; parallel requests cannot overspend. | ✅ Implemented |
+| 7 | **Unconfirmed cost handling** — mark cost *"unconfirmed"* when the provider doesn't report usage (client disconnect, timeout, crash, double retry). | ✅ Implemented (disconnect path + non-stream fallback) |
 
 ---
 
@@ -103,12 +103,13 @@ Make it **the gateway that proves its bill stays right when things fail.**
 |---|---|
 | Async runtime | tokio |
 | HTTP server | axum |
-| HTTP client | reqwest |
+| HTTP client | reqwest (connect + per-read timeout) |
 | Streaming | tokio-stream / futures |
-| Database | sqlx + Postgres |
-| Cache | Redis |
-| Observability | tracing + tracing-subscriber |
+| Database | sqlx + Postgres (migrations in `migrations/`) |
+| Cache / rate limit | Redis |
+| Observability | tracing + tracing-subscriber + tower-http TraceLayer |
 | API types | serde / serde_json |
+| IDs / crypto | uuid, sha2, rand |
 
 ### 5.2 Dashboard
 
@@ -162,6 +163,26 @@ React + Vite + TypeScript
 ### D8 — Dashboard & Deployment
 - **Decision:** React dashboard; Docker + docker-compose.
 
+### D9 — Money unit: micro-USD (i64)
+- **Context:** Per-token costs are far below one cent (e.g. gpt-4o-mini input is ~$0.15 per 1M tokens).
+- **Decision:** Store all money as **integer micro-USD** (`1 USD = 1,000,000 µ$`), and prices as **µ$ per 1M tokens**.
+- **Rationale:** Exact integer arithmetic, no float drift, cheap to index and aggregate.
+
+### D10 — Rate limit: fixed window per key (RPM)
+- **Decision:** Fixed-window counter in Redis per `api_key_id` (`INCR` + `EXPIRE` in one Lua script).
+- **Rationale:** Atomic, one round-trip, easy to reason about. Token-per-minute limiting is deferred; hard spend caps are enforced by the budget ledger anyway.
+
+### D11 — Client key storage
+- **Decision:** Client keys look like `sk-gw-<40 alphanumeric chars>`. Store only the **SHA-256 hash** plus a display prefix.
+- **Rationale:** Keys have high entropy, so a fast hash is appropriate; the raw key is shown once at creation and is not recoverable.
+
+### D12 — Health endpoints
+- **Decision:** Public `/healthz` (liveness) and `/readyz` (checks Postgres + Redis). Neither requires an API key.
+
+### D13 — Budget window
+- **Decision:** Phase 2 budgets are **hard lifetime caps**; monthly reset/periods are deferred to Phase 5.
+- **Rationale:** Avoids reset-vs-in-flight-reservation races while the core ledger is being proven.
+
 ---
 
 ## 7. Build Order
@@ -169,44 +190,95 @@ React + Vite + TypeScript
 | Phase | Scope | Exit Criteria | Status |
 |---|---|---|---|
 | 1 | Proxy one provider with streaming | End-to-end chat completions + SSE pass-through works | **Implemented (baseline)** |
-| 2 | Keys, limits and the budget ledger | Auth, rate limits, budgets functional | Next |
-| 3 | Fake provider and failure tests | Deterministic failure injection + budget tests pass | Pending |
+| 2 | Keys, limits and the budget ledger | Auth, rate limits, budgets functional | **Implemented** (RPM + reserve/settle/unconfirmed) |
+| 3 | Fake provider and failure tests | Deterministic failure injection + budget tests pass | Next |
 | 4 | Fallback and caching | Provider fallback + per-user exact-match cache work | Pending |
 | 5 | Dashboard, break-it panel and deployment | Observability UI, break-it demo, Docker deploy | Pending |
 
-### How to run (Phase 1)
+### How to run (Phase 2)
 
 ```bash
-# 1. Configure
-cp .env.example .env
-# set UPSTREAM_API_KEY in .env
+# 1. Start Postgres + Redis
+docker compose up -d
 
-# 2. Run (loads .env into the shell)
+# 2. Configure
+cp .env.example .env        # set UPSTREAM_API_KEY
 set -a; source .env; set +a
+
+# 3. Create a user, set a budget, issue an API key
+#    (money is micro-USD: 5_000_000 = $5.00)
+cargo run --bin gateway-admin -- create-user --email demo@example.com
+cargo run --bin gateway-admin -- set-budget --user-id <USER_UUID> --micro 5000000
+cargo run --bin gateway-admin -- create-key  --user-id <USER_UUID> --name demo
+#    copy the printed api_key (sk-gw-...); it is shown only once
+
+# 4. Run the gateway (migrations run automatically on startup)
 cargo run
 
-# 3. Test (non-streaming)
+# 5. Call it with the gateway-issued key
 curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-gw-..." \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":false}'
-
-# 4. Test (streaming)
-curl http://localhost:8080/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -N \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}],"stream":true}'
 ```
 
-### Phase 1 notes / known limitations
+`gateway-admin` reads `DATABASE_URL` from the environment (or `--database-url`).
 
-- **Single upstream only.** Provider is configured via `UPSTREAM_BASE_URL` + `UPSTREAM_API_KEY` (no per-user keys yet).
-- **Transparent proxy.** The request JSON is forwarded as-is; upstream response (including errors) is passed through with its status/content-type.
-- **Streaming passthrough.** SSE bytes are streamed through; client disconnect drops the upstream stream. Cost/usage on disconnect is not tracked yet (Phase 2/3).
-- **Timeouts.** Upstream connect timeout is 10s; total request timeout defaults to 120s (`UPSTREAM_TIMEOUT_SECS`).
-- **Base URL normalization.** `UPSTREAM_BASE_URL` accepts `.../`, `.../v1`, or `.../v1/chat/completions` and normalizes to the provider root.
-- **No auth/rate limits/budgets yet.** Planned for Phase 2.
-- **No fallback/caching yet.** Planned for Phase 4.
-- **Key naming (future ref):** `UPSTREAM_API_KEY` is the *provider* key used by the gateway. Phase 2 will introduce gateway-issued *client* API keys; keep these concepts separate.
+**Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only
+`UPSTREAM_API_KEY`, then run `cargo run`. This is for local demos/tests only —
+never expose it publicly.
+
+### Budget lifecycle (the differentiator)
+
+1. **Reserve** — before calling the provider, a single atomic
+   `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves the
+   worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize
+   on the budget row, so they cannot overspend.
+2. **Settle** — after the call, actual `usage` from the provider replaces the
+   reservation and moves into `spent_micro`.
+3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream,
+   timeout, crash, retry), the reservation is charged and the ledger row is
+   marked `unconfirmed`. Money is never silently freed.
+4. **Release** — if the upstream errors before consuming the request, the
+   reservation is returned and the row is marked `released`.
+
+Prices are `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models
+are rejected before any reservation.
+
+### HTTP responses
+
+| Status | Meaning |
+|---|---|
+| 401 | Missing/invalid gateway API key |
+| 402 | Insufficient remaining budget (`budget_exceeded`) |
+| 429 | Per-minute rate limit exceeded (with `Retry-After`) |
+| 400 | Invalid request or unpriced/unknown model |
+| 502 | Upstream provider unreachable/errored |
+
+### Testing
+
+```bash
+cargo test
+# Postgres-backed ledger tests (skipped without TEST_DATABASE_URL):
+TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
+  cargo test --test ledger_pg
+```
+
+`tests/ledger_pg.rs` proves 20 parallel reservations against a 1000 µ$ budget
+accept exactly 10 × 100 µ$, and that settle/unconfirmed/release move money
+correctly. `tests/e2e_proxy.rs` runs the gateway against a fake upstream and
+checks SSE passthrough, `include_usage` injection, and unknown-model rejection.
+
+### Phase 2 notes / known limitations
+
+- **Single upstream only.** Provider selection/fallback is Phase 4.
+- **Rate limits are RPM only** (fixed window). Token-per-minute limits are deferred; spend is bounded by the budget ledger.
+- **Budgets are lifetime caps** (monthly periods deferred; see D13).
+- **Prompt tokens are estimated from payload bytes** (~4 bytes/token + 16, rounded up) for the reservation; settlement uses the provider's reported usage.
+- **Price table is hardcoded** in `src/budget/pricing.rs`; add models there or requests are rejected.
+- **Streamed settlement runs when the stream ends**; if the client disconnects, a spawned task marks the row `unconfirmed`.
+- **`AUTH_MODE=off` is insecure** and intended only for local demo/tests.
+- **No caching, no fallback, no dashboard yet** — Phases 4–5.
 
 ---
 
@@ -214,9 +286,9 @@ curl http://localhost:8080/v1/chat/completions \
 
 ### MVP — Done when:
 - [x] Gateway proxies one provider with streaming end-to-end (Phase 1 baseline implemented).
-- [ ] Per-user API keys, rate limits, budgets functional.
-- [ ] Budget ledger holds under failure scenarios (fake provider tests pass).
-- [ ] Fallback + caching working.
+- [x] Per-user API keys, rate limits, budgets functional (Phase 2).
+- [ ] Budget ledger holds under failure scenarios (fake provider tests pass) — Phase 3.
+- [ ] Fallback + caching working — Phase 4.
 
 ### Public Demo / Interview Bar — Done when:
 - [ ] "Break it" panel works (kill provider, fire traffic, watch fallback + ledger).
