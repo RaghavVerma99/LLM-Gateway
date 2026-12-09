@@ -325,3 +325,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 
 ---
 
+## 9. Open Questions & Risks
+
+- Token-bucket vs sliding-window rate limits?
+- Circuit breaker timing for fallback chains?
+- Monthly budget periods.
+- Multi-tenant cache isolation.
+- Provider-specific streaming quirks.
