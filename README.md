@@ -283,3 +283,10 @@ Prices: `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models are
 cargo test
 # Postgres-backed ledger tests (skipped without TEST_DATABASE_URL):
 TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
+  cargo test --test ledger_pg
+```
+
+- `tests/e2e_proxy.rs` — gateway vs fake upstream: SSE passthrough, `include_usage` injection, unknown-model rejection.
+- `tests/ledger_pg.rs` — Postgres ledger: parallel reservations cannot overspend; settle/unconfirmed/release behave correctly.
+
+### Phase 2 notes / known limitations
