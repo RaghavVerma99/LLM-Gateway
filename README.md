@@ -185,3 +185,10 @@ React + Vite + TypeScript
 - **Decision:** Reserve before call, settle after; mark unconfirmed on missing provider report.
 
 ### D7 — Fallback strategy
+
+- **Decision:** Ordered provider chain (A → B) with per-provider timeout + retry + fallback; future circuit breaker.
+
+### D8 — Dashboard & Deployment
+
+- **Decision:** React dashboard; Docker + docker-compose.
+
