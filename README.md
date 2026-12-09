@@ -164,3 +164,10 @@ React + Vite + TypeScript
 - **Decision:** **Rust**.
 - **Rationale:** Steadier latency under concurrent streaming, no GC pauses, cheap deployment.
 
+### D2 — Web framework: axum
+
+- **Decision:** **axum** (tokio-native, tower ecosystem, good SSE story).
+
+### D3 — Database: Postgres via sqlx
+
+- **Decision:** **Postgres + sqlx** with migrations.
