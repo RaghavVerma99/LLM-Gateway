@@ -311,3 +311,10 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 - [ ] Budget ledger holds under failure scenarios (fake provider tests) — Phase 3.
 
 ### Public demo / interview bar — done when
+
+- [ ] "Break it" panel works.
+- [ ] Cost always stays right under failures (reserve/settle + unconfirmed handling).
+- [ ] Failure-mode budget tests published.
+- [ ] Fake provider used so demo costs nothing.
+
+### Shippable product — done when
