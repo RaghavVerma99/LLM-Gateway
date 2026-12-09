@@ -3,6 +3,7 @@ pub mod auth;
 pub mod budget;
 pub mod config;
 pub mod error;
+pub mod fake;
 pub mod limits;
 pub mod provider;
 pub mod state;

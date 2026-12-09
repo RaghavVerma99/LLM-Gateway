@@ -2,7 +2,7 @@
 
 **An API gateway between applications and model providers** — one API in, one API out, with keys, limits, failures, caching and cost handled by the gateway.
 
-**Implementation status:** Phases 1–2 implemented (provider proxy + auth / rate limits / budget ledger). Phase 3 (fake provider & failure injection) is next.
+**Implementation status:** Phases 1–2 implemented (provider proxy + auth / rate limits / budget ledger); Phase 3 implemented (fake provider & failure injection).
 
 ---
 
@@ -225,7 +225,7 @@ React + Vite + TypeScript
 |---|---|---|
 | 1 | Proxy one provider with streaming | ✅ Implemented |
 | 2 | Keys, limits and the budget ledger | ✅ Implemented |
-| 3 | Fake provider and failure tests | 🚧 Next |
+| 3 | Fake provider and failure tests | ✅ Implemented |
 | 4 | Fallback and caching | Pending |
 | 5 | Dashboard, break-it panel and deployment | Pending |
 
@@ -258,6 +258,24 @@ curl http://localhost:8080/v1/chat/completions \
 
 **Phase 1 mode (no auth, no DB):** set `AUTH_MODE=off` with only `UPSTREAM_API_KEY`, then run `cargo run`. For local demos/tests only — never expose publicly.
 
+### Fake provider & failure injection (Phase 3)
+
+A built-in fake provider (`src/fake/`, binary `fake_provider`) provides an
+OpenAI-compatible `/v1/chat/completions` plus admin control:
+
+- `GET /healthz`
+- `POST /v1/chat/completions` — streaming (SSE) or non-streaming responses, with usage.
+- `POST /__admin/failure` — set failure mode: `{"mode":"ok"}`, `{"mode":"error"}`, or `{"mode":"midstream"}`.
+- `POST /__admin/reset` — reset to `ok`.
+
+Modes:
+
+| Mode | Behaviour |
+|---|---|
+| `ok` | Normal SSE/JSON responses with final usage chunk. |
+| `error` | Respond with HTTP 500 before the response body is produced. |
+| `midstream` | Emit a partial SSE chunk, then end the stream without usage (unconfirmed-cost scenario). |
+
 ### Budget lifecycle (the differentiator)
 
 1. **Reserve** — atomic `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize on the budget row, so they cannot overspend.
@@ -288,6 +306,7 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 
 - `tests/e2e_proxy.rs` — gateway vs fake upstream: SSE passthrough, `include_usage` injection, unknown-model rejection.
 - `tests/ledger_pg.rs` — Postgres ledger: parallel reservations cannot overspend; settle/unconfirmed/release behave correctly.
+- `tests/fake_provider.rs` — fake provider to gateway: `ok` stream passthrough, `error` upstream failure propagation, `midstream` stream termination without usage.
 
 ### Phase 2 notes / known limitations
 
@@ -302,13 +321,19 @@ TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
 
 ---
 
+## Phase 3 notes / fake provider
+
+- Fake provider serves `fake-model` with deterministic failure modes (`ok` / `error` / `midstream`).
+- Failure modes are driven through the fake provider's admin endpoints; the gateway relays upstream status/body.
+- Mid-stream failure exercises the no-usage → unconfirmed path; `error` before response exercises release/502 handling.
+
 ## 8. Completion Criteria
 
 ### MVP — done when
 
 - [x] Gateway proxies one provider with streaming end-to-end (Phase 1).
 - [x] Per-user API keys, rate limits, budgets functional (Phase 2).
-- [ ] Budget ledger holds under failure scenarios (fake provider tests) — Phase 3.
+- [x] Budget ledger holds under failure scenarios (fake provider failure tests pass; Postgres ledger tests). — Phase 3.
 
 ### Public demo / interview bar — done when
 
