@@ -108,3 +108,10 @@ Make it **the gateway that proves its bill stays right when things fail**.
 - Reserve money before each call, then settle the actual cost afterwards.
 - Handle messy cases: client disconnects mid-stream, provider timeouts, server crashes, retries that run twice → mark cost *"unconfirmed"*.
 - Add a live **"break it" panel**: a visitor kills a provider or fires 500 requests and watches fallback + budget ledger react.
+- Publish tests showing the budget limit holds under each failure.
+
+### Why This Is the Edge
+
+- Budgets aren't new — the edge is **visible proof**, which also gives much to discuss in interviews.
+- The public demo uses a **fake provider**, so visitors cost you nothing.
+
