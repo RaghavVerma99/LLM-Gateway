@@ -276,3 +276,10 @@ Prices: `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models are
 | 429 | Per-minute rate limit exceeded (with `Retry-After`) |
 | 400 | Invalid request or unpriced/unknown model |
 | 502 | Upstream provider unreachable/errored |
+
+### Testing
+
+```bash
+cargo test
+# Postgres-backed ledger tests (skipped without TEST_DATABASE_URL):
+TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
