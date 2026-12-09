@@ -65,7 +65,8 @@ pub async fn chat_completions(
             response_headers.insert("content-type", value);
         }
         response_headers.insert("cache-control", HeaderValue::from_static("no-cache"));
-        response_headers.insert("connection", HeaderValue::from_static("keep-alive"));
+        // Prevent reverse proxies (nginx) from buffering the SSE stream.
+        response_headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
 
         let body = Body::from_stream(upstream.bytes_stream());
         (status, response_headers, body).into_response()

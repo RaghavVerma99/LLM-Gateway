@@ -237,4 +237,3 @@ curl http://localhost:8080/v1/chat/completions \
 - Circuit breaker timing for fallback chains?
 - Multi-tenant cache isolation details.
 - Provider-specific streaming quirks.
-# LLM-Gateway
