@@ -262,3 +262,10 @@ curl http://localhost:8080/v1/chat/completions \
 
 1. **Reserve** — atomic `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` reserves worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize on the budget row, so they cannot overspend.
 2. **Settle** — after the call, actual `usage` from the provider replaces the reservation and moves into `spent_micro`.
+3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream, timeout, crash, retry), the reservation is charged and the ledger row is marked `unconfirmed`. Money is never silently freed.
+4. **Release** — if the upstream errors before consuming the request, the reservation is returned and the row is marked `released`.
+
+Prices: `micro-USD per 1M tokens` in `src/budget/pricing.rs`; unknown models are rejected before any reservation.
+
+### HTTP responses
+
