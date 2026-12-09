@@ -150,3 +150,10 @@ React + Vite + TypeScript
 | Ownership and types | No data races in safe code, though logic races remain possible |
 | Small single binary | Easier, cheaper deployment |
 | Async with tokio | Many slow connections without a thread each |
+
+> Speed isn't a strong pitch by itself. Model replies often take seconds, so users won't notice a few milliseconds saved.
+
+---
+
+## 6. Architecture & Key Decisions
+
