@@ -4,6 +4,7 @@ pub mod pricing;
 use std::sync::Arc;
 
 use crate::budget::ledger::{Ledger, Reservation};
+use crate::metrics::Metrics;
 
 /// Ensures a reservation is always finalized exactly once.
 ///
@@ -14,6 +15,7 @@ use crate::budget::ledger::{Ledger, Reservation};
 pub struct SettlementGuard {
     ledger: Option<Arc<Ledger>>,
     reservation: Option<Reservation>,
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl SettlementGuard {
@@ -21,32 +23,56 @@ impl SettlementGuard {
         Self {
             ledger,
             reservation,
+            metrics: None,
         }
+    }
+
+    pub fn with_metrics(mut self, metrics: Arc<Metrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     pub async fn settle(mut self, actual_micro: i64, prompt_tokens: i64, completion_tokens: i64) {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            if let Err(err) = ledger
+            match ledger
                 .settle(&reservation, actual_micro, prompt_tokens, completion_tokens)
                 .await
             {
-                tracing::error!(error = %err, "failed to settle ledger");
+                Ok(()) => {
+                    if let Some(m) = &self.metrics {
+                        Metrics::inc(&m.reservations_settled);
+                    }
+                    tracing::info!(actual_micro, prompt_tokens, completion_tokens, "ledger settled");
+                }
+                Err(err) => tracing::error!(error = %err, "failed to settle ledger"),
             }
         }
     }
 
     pub async fn unconfirmed(mut self) {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            if let Err(err) = ledger.unconfirmed(&reservation).await {
-                tracing::error!(error = %err, "failed to mark ledger unconfirmed");
+            match ledger.unconfirmed(&reservation).await {
+                Ok(()) => {
+                    if let Some(m) = &self.metrics {
+                        Metrics::inc(&m.reservations_unconfirmed);
+                    }
+                    tracing::warn!("ledger marked unconfirmed");
+                }
+                Err(err) => tracing::error!(error = %err, "failed to mark ledger unconfirmed"),
             }
         }
     }
 
     pub async fn release(mut self, reason: &str) {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            if let Err(err) = ledger.release(&reservation, reason).await {
-                tracing::error!(error = %err, "failed to release ledger reservation");
+            match ledger.release(&reservation, reason).await {
+                Ok(()) => {
+                    if let Some(m) = &self.metrics {
+                        Metrics::inc(&m.reservations_released);
+                    }
+                    tracing::info!(reason, "ledger reservation released");
+                }
+                Err(err) => tracing::error!(error = %err, "failed to release ledger reservation"),
             }
         }
     }
@@ -67,14 +93,23 @@ impl Drop for SettlementGuard {
             return;
         };
 
+        let metrics = self.metrics.take();
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::error!("dropped reservation outside a tokio runtime; budget stays reserved");
             return;
         };
 
         handle.spawn(async move {
-            if let Err(err) = ledger.unconfirmed(&reservation).await {
-                tracing::error!(error = %err, "failed to mark dropped ledger reservation unconfirmed");
+            match ledger.unconfirmed(&reservation).await {
+                Ok(()) => {
+                    if let Some(m) = &metrics {
+                        Metrics::inc(&m.reservations_unconfirmed);
+                    }
+                    tracing::warn!("dropped reservation marked unconfirmed");
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "failed to mark dropped ledger reservation unconfirmed");
+                }
             }
         });
     }

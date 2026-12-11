@@ -29,6 +29,13 @@ pub async fn chat_completions(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
+    crate::metrics::Metrics::inc(&state.metrics.requests_total);
+    if stream {
+        crate::metrics::Metrics::inc(&state.metrics.requests_streaming);
+    } else {
+        crate::metrics::Metrics::inc(&state.metrics.requests_non_streaming);
+    }
+
     let model = input
         .get("model")
         .and_then(Value::as_str)
@@ -68,6 +75,7 @@ pub async fn chat_completions(
             ledger_ref
                 .record_cache_hit(user.user_id, Some(user.key_id), &request_id, &model)
                 .await?;
+            crate::metrics::Metrics::inc(&state.metrics.cache_hits);
             tracing::info!(request_id = %request_id, model = %model, "cache hit");
             return Ok(byte_response(StatusCode::OK, &hit.content_type, hit.body.into()));
         }
@@ -103,7 +111,7 @@ pub async fn chat_completions(
         None
     };
 
-    let guard = SettlementGuard::new(ledger, reservation);
+    let guard = SettlementGuard::new(ledger, reservation).with_metrics(state.metrics.clone());
 
     let mut last_err: Option<AppError> = None;
     let mut selected: Option<(String, reqwest::Response)> = None;
@@ -120,6 +128,10 @@ pub async fn chat_completions(
                     let has_next_provider = provider_index + 1 < state.providers.len();
                     if retryable_status && (attempt < max_attempts || has_next_provider) {
                         let body = response.text().await.unwrap_or_default();
+                        crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                        if has_next_provider && attempt >= max_attempts {
+                            crate::metrics::Metrics::inc(&state.metrics.upstream_fallbacks);
+                        }
                         tracing::warn!(
                             provider = %runtime.config.name,
                             attempt,
@@ -143,6 +155,10 @@ pub async fn chat_completions(
                 }
                 Err(err) => {
                     let has_next_provider = provider_index + 1 < state.providers.len();
+                    crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                    if has_next_provider && attempt >= max_attempts {
+                        crate::metrics::Metrics::inc(&state.metrics.upstream_fallbacks);
+                    }
                     tracing::warn!(
                         provider = %runtime.config.name,
                         attempt,
