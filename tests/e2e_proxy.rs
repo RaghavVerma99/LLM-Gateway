@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 
 use llm_gateway::app::build_router;
 use llm_gateway::config::{AuthMode, Config, ProviderConfig};
+use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
 
 #[derive(Clone)]
@@ -79,6 +80,8 @@ fn test_config(upstream_base_url: String) -> Config {
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Disabled,
         default_max_tokens: 1024,
+        cache_enabled: false,
+        cache_ttl: std::time::Duration::from_secs(300),
         database_url: None,
         redis_url: None,
     }
@@ -102,6 +105,7 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
     let state = AppState {
         config,
         providers: Arc::new(providers),
+        metrics: Metrics::new(),
         stores: None,
     };
 

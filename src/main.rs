@@ -5,6 +5,7 @@ use tracing_subscriber::EnvFilter;
 
 use llm_gateway::app::build_router;
 use llm_gateway::config::Config;
+use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
 use llm_gateway::store;
 
@@ -39,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState {
         providers: Arc::new(providers),
+        metrics: Metrics::new(),
         config: config.clone(),
         stores: stores.map(Arc::new),
     };

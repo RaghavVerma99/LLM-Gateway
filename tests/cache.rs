@@ -16,6 +16,7 @@ use uuid::Uuid;
 use llm_gateway::app::build_router;
 use llm_gateway::auth::keys;
 use llm_gateway::config::{AuthMode, Config, ProviderConfig};
+use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
 use llm_gateway::store::Stores;
 
@@ -71,6 +72,7 @@ async fn start_gateway(upstream_base_url: String, stores: Stores, cache_enabled:
     let state = AppState {
         config: Arc::new(config),
         providers: Arc::new(providers),
+        metrics: Metrics::new(),
         stores: Some(Arc::new(stores)),
     };
     spawn(build_router(state)).await

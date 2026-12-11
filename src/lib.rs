@@ -6,6 +6,7 @@ pub mod config;
 pub mod error;
 pub mod fake;
 pub mod limits;
+pub mod metrics;
 pub mod provider;
 pub mod state;
 pub mod store;

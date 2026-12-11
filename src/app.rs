@@ -13,6 +13,7 @@ use tower_http::{
 use crate::api::chat::chat_completions;
 use crate::auth;
 use crate::error::AppError;
+use crate::metrics::metrics_handler;
 use crate::state::AppState;
 
 pub fn build_router(state: AppState) -> Router {
@@ -21,7 +22,8 @@ pub fn build_router(state: AppState) -> Router {
     // Health endpoints stay public; probes must not need an API key.
     let public = Router::new()
         .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz));
+        .route("/readyz", get(readyz))
+        .route("/metrics", get(metrics_handler));
 
     let protected = Router::new()
         .route("/v1/chat/completions", post(chat_completions))
