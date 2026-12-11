@@ -37,6 +37,14 @@ pub struct Config {
     pub cache_enabled: bool,
     pub cache_ttl: Duration,
 
+    // Reliability
+    pub retry_max_attempts: usize,
+    pub circuit_breaker_failure_threshold: u32,
+    pub circuit_breaker_cooldown: Duration,
+
+    // Optional admin token for dashboard/stats endpoints
+    pub admin_token: Option<String>,
+
     // Storage (required when auth_mode = Required)
     pub database_url: Option<String>,
     pub redis_url: Option<String>,
@@ -75,6 +83,11 @@ impl Config {
             Ok(other) => anyhow::bail!("CACHE_ENABLED must be true/false, got {other:?}"),
         };
 
+        let retry_max_attempts: usize = env_parsed("RETRY_MAX_ATTEMPTS", 2);
+        if retry_max_attempts == 0 {
+            anyhow::bail!("RETRY_MAX_ATTEMPTS must be >= 1");
+        }
+
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             providers,
@@ -83,6 +96,15 @@ impl Config {
             default_max_tokens: env_parsed("DEFAULT_MAX_TOKENS", 1024),
             cache_enabled,
             cache_ttl: Duration::from_secs(env_parsed("CACHE_TTL_SECS", 300)),
+            retry_max_attempts,
+            circuit_breaker_failure_threshold: env_parsed("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 3),
+            circuit_breaker_cooldown: Duration::from_secs(env_parsed(
+                "CIRCUIT_BREAKER_COOLDOWN_SECS",
+                15,
+            )),
+            admin_token: env::var("ADMIN_TOKEN")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
             database_url,
             redis_url,
         })

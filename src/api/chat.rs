@@ -122,7 +122,11 @@ pub async fn chat_completions(
     let mut selected: Option<(String, reqwest::Response)> = None;
 
     'providers: for (provider_index, runtime) in state.providers.iter().enumerate() {
-        let max_attempts = 2; // 1 initial + 1 safe retry before body/output commit
+        if !state.circuit.allow(&runtime.config.name).await {
+            tracing::warn!(provider = %runtime.config.name, "provider circuit open; skipping");
+            continue;
+        }
+        let max_attempts = state.config.retry_max_attempts.max(1);
         for attempt in 1..=max_attempts {
             match provider::openai::send(&runtime.client, &runtime.config, &payload).await {
                 Ok(response) => {
@@ -132,6 +136,7 @@ pub async fn chat_completions(
                         || status.is_server_error();
                     let has_next_provider = provider_index + 1 < state.providers.len();
                     if retryable_status && (attempt < max_attempts || has_next_provider) {
+                        state.circuit.record_failure(&runtime.config.name).await;
                         let body = response.text().await.unwrap_or_default();
                         crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
                         if has_next_provider && attempt >= max_attempts {
@@ -155,11 +160,13 @@ pub async fn chat_completions(
                         }
                         continue 'providers;
                     }
+                    state.circuit.record_success(&runtime.config.name).await;
                     selected = Some((runtime.config.name.clone(), response));
                     break 'providers;
                 }
                 Err(err) => {
                     let has_next_provider = provider_index + 1 < state.providers.len();
+                    state.circuit.record_failure(&runtime.config.name).await;
                     crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
                     if has_next_provider && attempt >= max_attempts {
                         crate::metrics::Metrics::inc(&state.metrics.upstream_fallbacks);

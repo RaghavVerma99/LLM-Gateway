@@ -4,6 +4,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use llm_gateway::app::build_router;
+use llm_gateway::circuit::CircuitBreaker;
 use llm_gateway::config::Config;
 use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
@@ -38,9 +39,15 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
+    let circuit = CircuitBreaker::new(
+        config.circuit_breaker_failure_threshold,
+        config.circuit_breaker_cooldown,
+    );
+
     let state = AppState {
         providers: Arc::new(providers),
         metrics: Metrics::new(),
+        circuit,
         config: config.clone(),
         stores: stores.map(Arc::new),
     };

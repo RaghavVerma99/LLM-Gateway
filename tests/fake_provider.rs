@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use llm_gateway::app::build_router;
+use llm_gateway::circuit::CircuitBreaker;
 use llm_gateway::config::{AuthMode, Config, ProviderConfig};
 use llm_gateway::fake::{router, FakeProviderState};
 use llm_gateway::metrics::Metrics;
@@ -41,6 +42,10 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
         default_max_tokens: 1024,
         cache_enabled: false,
         cache_ttl: std::time::Duration::from_secs(300),
+        retry_max_attempts: 2,
+        circuit_breaker_failure_threshold: 0,
+        circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        admin_token: None,
         database_url: None,
         redis_url: None,
     };
@@ -60,6 +65,7 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
         config: Arc::new(config),
         providers: Arc::new(providers),
         metrics: Metrics::new(),
+        circuit: CircuitBreaker::disabled(),
         stores: None,
     };
     spawn(build_router(state)).await

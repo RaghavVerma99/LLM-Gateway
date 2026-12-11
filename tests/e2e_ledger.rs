@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use llm_gateway::app::build_router;
 use llm_gateway::auth::keys;
+use llm_gateway::circuit::CircuitBreaker;
 use llm_gateway::config::{AuthMode, Config, ProviderConfig};
 use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
@@ -142,6 +143,10 @@ async fn start_gateway_with_timeouts(
         auth_mode: AuthMode::Required,
         cache_enabled: false,
         cache_ttl: std::time::Duration::from_secs(300),
+        retry_max_attempts: 2,
+        circuit_breaker_failure_threshold: 0,
+        circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        admin_token: None,
         default_max_tokens: 256,
         database_url: Some("test".into()),
         redis_url: Some("test".into()),
@@ -162,6 +167,7 @@ async fn start_gateway_with_timeouts(
         config: Arc::new(config),
         providers: Arc::new(providers),
         metrics: Metrics::new(),
+        circuit: CircuitBreaker::disabled(),
         stores: Some(Arc::new(stores)),
     };
     spawn(build_router(state)).await
