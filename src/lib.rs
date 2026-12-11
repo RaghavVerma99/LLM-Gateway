@@ -3,6 +3,7 @@ pub mod auth;
 pub mod budget;
 pub mod cache;
 pub mod config;
+pub mod demo;
 pub mod error;
 pub mod fake;
 pub mod limits;
