@@ -88,14 +88,71 @@ pub async fn chat_completions(
 
     let payload = provider::prepare_payload(&input, state.config.default_max_tokens, stream);
 
-    let primary = state.primary_provider();
-    let upstream = match provider::openai::send(&primary.client, &primary.config, &payload).await {
-        Ok(response) => response,
-        Err(err) => {
-            guard.release("upstream_unreachable").await;
-            return Err(err);
+    let mut last_err: Option<AppError> = None;
+    let mut selected: Option<(String, reqwest::Response)> = None;
+
+    'providers: for (provider_index, runtime) in state.providers.iter().enumerate() {
+        let max_attempts = 2; // 1 initial + 1 safe retry before body/output commit
+        for attempt in 1..=max_attempts {
+            match provider::openai::send(&runtime.client, &runtime.config, &payload).await {
+                Ok(response) => {
+                    let status = response.status();
+                    let retryable_status = status.as_u16() == 408
+                        || status.as_u16() == 429
+                        || status.is_server_error();
+                    let has_next_provider = provider_index + 1 < state.providers.len();
+                    if retryable_status && (attempt < max_attempts || has_next_provider) {
+                        let body = response.text().await.unwrap_or_default();
+                        tracing::warn!(
+                            provider = %runtime.config.name,
+                            attempt,
+                            status = status.as_u16(),
+                            has_next_provider,
+                            body = %truncate_for_log(&body),
+                            "upstream returned retryable status before body commit"
+                        );
+                        last_err = Some(AppError::Upstream(format!(
+                            "provider {} returned status {}",
+                            runtime.config.name,
+                            status.as_u16()
+                        )));
+                        if attempt < max_attempts {
+                            continue;
+                        }
+                        continue 'providers;
+                    }
+                    selected = Some((runtime.config.name.clone(), response));
+                    break 'providers;
+                }
+                Err(err) => {
+                    let has_next_provider = provider_index + 1 < state.providers.len();
+                    tracing::warn!(
+                        provider = %runtime.config.name,
+                        attempt,
+                        has_next_provider,
+                        error = %err,
+                        "upstream request failed before body commit"
+                    );
+                    last_err = Some(err);
+                    if attempt < max_attempts {
+                        continue;
+                    }
+                    continue 'providers;
+                }
+            }
+        }
+    }
+
+    let (provider_name, upstream) = match selected {
+        Some(v) => v,
+        None => {
+            guard.release("upstream_unavailable").await;
+            return Err(last_err.unwrap_or_else(|| AppError::Upstream("no provider available".into())));
         }
     };
+
+    guard.set_provider(&provider_name).await;
+    tracing::info!(provider = %provider_name, request_id = %request_id, model = %model, stream, "upstream selected");
 
     let status =
         StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -159,4 +216,13 @@ fn stream_response(status: StatusCode, content_type: &str, body: Body) -> Respon
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     (status, headers, body).into_response()
+}
+
+fn truncate_for_log(body: &str) -> String {
+    const MAX: usize = 300;
+    if body.len() <= MAX {
+        body.to_string()
+    } else {
+        format!("{}...", &body[..MAX])
+    }
 }
