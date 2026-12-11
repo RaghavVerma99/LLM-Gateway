@@ -205,4 +205,14 @@ impl Ledger {
         tx.commit().await?;
         Ok(())
     }
+
+    /// Record which provider actually handled the request.
+    pub async fn set_provider(&self, reservation: &Reservation, provider: &str) -> Result<(), AppError> {
+        sqlx::query("UPDATE usage_ledger SET provider = $2 WHERE id = $1")
+            .bind(reservation.ledger_id)
+            .bind(provider)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }

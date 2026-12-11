@@ -50,6 +50,14 @@ impl SettlementGuard {
             }
         }
     }
+
+    pub async fn set_provider(&self, provider: &str) {
+        if let (Some(ledger), Some(reservation)) = (&self.ledger, &self.reservation) {
+            if let Err(err) = ledger.set_provider(reservation, provider).await {
+                tracing::error!(error = %err, provider, "failed to record provider on ledger");
+            }
+        }
+    }
 }
 
 impl Drop for SettlementGuard {
