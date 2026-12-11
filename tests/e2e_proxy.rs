@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use llm_gateway::app::build_router;
+use llm_gateway::circuit::CircuitBreaker;
 use llm_gateway::config::{AuthMode, Config, ProviderConfig};
 use llm_gateway::metrics::Metrics;
 use llm_gateway::state::{AppState, ProviderRuntime};
@@ -82,6 +83,10 @@ fn test_config(upstream_base_url: String) -> Config {
         default_max_tokens: 1024,
         cache_enabled: false,
         cache_ttl: std::time::Duration::from_secs(300),
+        retry_max_attempts: 2,
+        circuit_breaker_failure_threshold: 0,
+        circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        admin_token: None,
         database_url: None,
         redis_url: None,
     }
@@ -106,6 +111,7 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
         config,
         providers: Arc::new(providers),
         metrics: Metrics::new(),
+        circuit: CircuitBreaker::disabled(),
         stores: None,
     };
 
@@ -194,6 +200,31 @@ async fn proxies_sse_stream_and_requests_usage_in_final_chunk() {
 
     let sent = last_payload.lock().unwrap().clone().unwrap();
     assert_eq!(sent["stream_options"]["include_usage"], true);
+}
+
+#[tokio::test]
+async fn dashboard_page_loads() {
+    let gateway = start_gateway("http://127.0.0.1:9".to_string()).await;
+    let response = reqwest::Client::new()
+        .get(format!("http://{gateway}/dashboard"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("LLM Gateway Dashboard"));
+}
+
+#[tokio::test]
+async fn stats_endpoint_requires_storage() {
+    let gateway = start_gateway("http://127.0.0.1:9".to_string()).await;
+    let response = reqwest::Client::new()
+        .get(format!("http://{gateway}/stats"))
+        .send()
+        .await
+        .unwrap();
+    // no DB configured in this test gateway
+    assert_eq!(response.status(), 400);
 }
 
 #[tokio::test]

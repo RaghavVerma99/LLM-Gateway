@@ -16,6 +16,7 @@ use crate::demo::demo_page;
 use crate::error::AppError;
 use crate::metrics::metrics_handler;
 use crate::state::AppState;
+use crate::stats::{stats_handler, stats_page};
 
 pub fn build_router(state: AppState) -> Router {
     let request_id_header = HeaderName::from_static("x-request-id");
@@ -25,7 +26,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics_handler))
-        .route("/demo", get(demo_page));
+        .route("/demo", get(demo_page))
+        .route("/dashboard", get(stats_page))
+        .route("/stats", get(stats_handler));
 
     let protected = Router::new()
         .route("/v1/chat/completions", post(chat_completions))
