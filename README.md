@@ -2,7 +2,7 @@
 
 **One API in, one API out.** A Rust gateway that sits between applications and model providers and handles API keys, rate limits, budgets, failures and (soon) caching — so every application talks to a single controlled entry point.
 
-**Status:** Phases 1–3 implemented · Phases 4–5 planned.
+**Status:** Phases 1–3 implemented (audited 2026-12-11) · Phase 4 next · Phase 5 planned. See [`docs/PLAN.md`](docs/PLAN.md) for the audited status, vision, and next-phase scope.
 
 ---
 
@@ -42,14 +42,14 @@ Without a gateway, every application re-implements provider SDKs, keys, retries,
 | # | Feature | Status |
 |---|---|---|
 | 1 | OpenAI-compatible chat completions with streaming (SSE) | ✅ Implemented |
-| 2 | Per-user API keys | ✅ Implemented |
-| 3 | Redis rate limits (per-key RPM) | ✅ Implemented |
+| 2 | Per-user API keys (SHA-256 hashed, revocable) | ✅ Implemented |
+| 3 | Redis rate limits (per-key fixed-window RPM) | ✅ Implemented |
 | 4 | Reserve → settle budget ledger with failure-safe accounting | ✅ Implemented |
 | 5 | Public liveness (`/healthz`) and readiness (`/readyz`) endpoints | ✅ Implemented |
 | 6 | Fake provider with `ok` / `error` / `midstream` failure injection | ✅ Implemented |
-| 7 | Two providers with timeouts, retries and fallback | Planned — Phase 4 |
-| 8 | Exact-match, per-user scoped response cache | Planned — Phase 4 |
-| 9 | Token, cost and latency dashboard | Planned — Phase 5 |
+| 7 | Provider chain with retries and fallback (timeouts already exist) | Planned — Phase 4 |
+| 8 | Exact-match, user-scoped response cache | Planned — Phase 4 |
+| 9 | Token, cost and latency dashboard / demo panel | Planned — Phase 5 |
 
 ---
 
@@ -94,8 +94,8 @@ Provider gateways are a crowded space, and failover, budgets and caching are tab
 | D4 | **Redis** for rate limiting and cache | Atomic counters with a single round-trip; cache arrives in Phase 4. |
 | D5 | **OpenAI-compatible API surface** | Clients point existing SDKs at the gateway; auth via `Authorization: Bearer` or `x-api-key`. |
 | D6 | **Reserve → settle** budget strategy | Worst-case cost is held before the call and reconciled with actual usage, with an `unconfirmed` state when usage never arrives. |
-| D7 | **Ordered provider chain** (A → B) | Per-provider timeout, retry and fallback; circuit breaker later. |
-| D8 | **React dashboard**; Docker deployment | Phase 5 scope. |
+| D7 | **Ordered provider chain** (A → B) | Planned for Phase 4: per-provider timeout/retry/fallback; no retry after partial output; circuit breaker later. |
+| D8 | **React dashboard**; Docker deployment | Phase 5 scope (not built yet). |
 | D9 | **Money as integer micro-USD** (`i64`) | Per-token costs are far below a cent; integers avoid float drift. Prices are µ$/1M tokens. |
 | D10 | **Fixed-window per-key RPM** in Redis | `INCR` + `EXPIRE` in one Lua script: atomic, one round-trip, easy to reason about. |
 | D11 | **Hashed client keys** | Keys look like `sk-gw-<40 alphanumeric>`; only the SHA-256 hash plus a display prefix are stored. |
@@ -221,6 +221,11 @@ cargo test
 TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
   cargo test --test ledger_pg
 
+# Auth+DB end-to-end ledger tests (skipped without TEST_DATABASE_URL/TEST_REDIS_URL)
+TEST_DATABASE_URL=postgres://gateway:gateway@localhost:5432/gateway \
+TEST_REDIS_URL=redis://127.0.0.1:6379/ \
+  cargo test --test e2e_ledger
+
 # Fake provider failure-injection tests
 cargo test --test fake_provider
 ```
@@ -229,47 +234,53 @@ cargo test --test fake_provider
 |---|---|
 | `tests/e2e_proxy.rs` | SSE passthrough, `include_usage` injection, unknown-model rejection. |
 | `tests/ledger_pg.rs` | Parallel reservations cannot overspend; settle / unconfirmed / release correctness. |
+| `tests/e2e_ledger.rs` | Auth+DB HTTP path: midstream missing usage -> unconfirmed, read timeout -> unconfirmed, upstream error before body -> released, successful stream -> settled. |
 | `tests/fake_provider.rs` | `ok` stream passthrough, `error` failure propagation, `midstream` termination without usage. |
 
 ---
 
 ## 11. Known Limitations
 
-- Single upstream; provider selection and fallback arrive in Phase 4.
-- Rate limits are RPM only (fixed window); spend is bounded by the budget ledger.
+- Single upstream provider; provider selection, retries and fallback are planned for Phase 4.
+- Rate limits are fixed-window RPM per key only; spend is bounded by the budget ledger.
 - Budgets are lifetime caps; monthly periods are deferred.
-- Prompt tokens are estimated from payload bytes; settlement uses provider-reported usage.
-- The price table is hardcoded — add models there or the request is rejected.
-- Streamed settlement runs when the stream ends; dropped streams mark the row `unconfirmed`.
-- `AUTH_MODE=off` is insecure and intended for local demos and tests.
-- No caching, fallback or dashboard yet — Phases 4–5.
+- Prompt tokens are estimated from payload bytes (`bytes/4 + 16`); settlement uses provider-reported usage.
+- The price table is hardcoded in `src/budget/pricing.rs` — unknown models are rejected before reservation.
+- Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed).
+- `AUTH_MODE=off` disables auth/rate-limit/budget enforcement and is intended for local demos and tests only.
+- No caching, fallback, metrics dashboard, or "Break it" panel yet — Phases 4–5.
+- `unconfirmed` rows are recorded but there is no reconciliation/operator workflow yet.
 
 ---
 
 ## 12. Completion Criteria
 
-**MVP**
+**MVP (complete)**
 
 - [x] Gateway proxies one provider with streaming end-to-end (Phase 1).
 - [x] Per-user API keys, rate limits and budgets functional (Phase 2).
-- [x] Budget ledger holds under failure scenarios (Phase 3).
+- [x] Budget ledger holds under core failure scenarios (Phase 3): parallel reserve, settle, unconfirmed, release.
 
-**Public demo / interview bar**
+**Public demo / interview bar (next focus)**
 
-- [ ] "Break it" panel works.
-- [ ] Cost stays correct under every failure mode.
-- [ ] Failure-mode budget tests published.
-- [ ] Fake provider keeps demo costs at zero.
+- [x] Fake provider supports `ok` / `error` / `midstream` failure injection.
+- [x] Failure-mode tests exist in repo (`tests/ledger_pg.rs`, `tests/fake_provider.rs`, `tests/e2e_proxy.rs`, `tests/e2e_ledger.rs`).
+- [x] End-to-end auth+DB test proves ledger state for midstream missing-usage, read-timeout, and pre-body upstream error (`tests/e2e_ledger.rs`, requires `TEST_DATABASE_URL` + `TEST_REDIS_URL`).
+- [ ] "Break it" panel / demo UI works.
+- [ ] Public demo deployment (gateway + fake provider + Postgres/Redis) with zero real-provider cost.
 
 **Shippable product**
 
-- [ ] Multi-provider support beyond the demo pair.
-- [ ] Full token / cost / latency dashboard.
-- [ ] Production deployment (Docker, PostgreSQL, Redis, monitoring).
+- [ ] Multi-provider routing with retries/fallback (Phase 4).
+- [ ] Exact-match response cache with safe scope/TTL (Phase 4).
+- [ ] Token / cost / latency dashboard and operational metrics (Phase 5).
+- [ ] Production deployment artifacts (Docker image, env/ops docs, monitoring).
 
-### Roadmap notes
+### Next plan
 
-Open questions tracked for later phases: sliding-window vs token-bucket rate limits, circuit-breaker timing for fallback chains, monthly budget periods, multi-tenant cache isolation, and provider-specific streaming quirks.
+The next implementation phase is **Phase 4 — Reliability & Cost-Safe Routing**. The concrete scope and exit criteria are tracked in [`docs/PLAN.md`](docs/PLAN.md).
+
+Open questions carried forward: retryable error policy, circuit-breaker/cooldown strategy, cache scope (per user vs per key), streaming-cache policy, monthly budget periods, and unconfirmed reconciliation workflow.
 
 ---
 
@@ -277,6 +288,8 @@ Open questions tracked for later phases: sliding-window vs token-bucket rate lim
 
 ```
 .
+├── docs/
+│   └── PLAN.md               # Audited status, vision, and next-phase plan
 ├── migrations/               # SQL migrations (PostgreSQL)
 ├── src/
 │   ├── api/                  # Chat completions endpoint + SSE stream
@@ -292,7 +305,7 @@ Open questions tracked for later phases: sliding-window vs token-bucket rate lim
 │   ├── app.rs                # Router and layer assembly
 │   ├── state.rs              # Shared application state
 │   └── store/                # Database access
-├── tests/                    # E2E proxy, ledger and fake provider tests
+├── tests/                    # Proxy, DB ledger, auth+DB E2E, and fake provider tests
 ├── docker-compose.yml        # PostgreSQL + Redis
 ├── Cargo.toml / .env.example / .gitignore
 └── README.md
