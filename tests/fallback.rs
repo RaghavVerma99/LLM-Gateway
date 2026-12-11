@@ -87,33 +87,33 @@ async fn falls_back_to_second_provider_on_500_before_body() {
     let fallback_hits = Arc::new(AtomicUsize::new(0));
 
     let primary_hits_clone = primary_hits.clone();
-    let primary = spawn(
-        Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let primary_hits_clone = primary_hits_clone.clone();
-                async move {
-                    primary_hits_clone.fetch_add(1, Ordering::SeqCst);
-                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"boom"}))).into_response()
-                }
-            }),
-        ),
-    )
+    let primary = spawn(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let primary_hits_clone = primary_hits_clone.clone();
+            async move {
+                primary_hits_clone.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error":"boom"})),
+                )
+                    .into_response()
+            }
+        }),
+    ))
     .await;
 
     let fallback_hits_clone = fallback_hits.clone();
-    let fallback = spawn(
-        Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let fallback_hits_clone = fallback_hits_clone.clone();
-                async move {
-                    fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
-                    ok_handler().await
-                }
-            }),
-        ),
-    )
+    let fallback = spawn(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let fallback_hits_clone = fallback_hits_clone.clone();
+            async move {
+                fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
+                ok_handler().await
+            }
+        }),
+    ))
     .await;
 
     let gateway = start_gateway(vec![
@@ -144,18 +144,16 @@ async fn falls_back_to_second_provider_on_500_before_body() {
 async fn falls_back_on_transport_error_before_body() {
     let fallback_hits = Arc::new(AtomicUsize::new(0));
     let fallback_hits_clone = fallback_hits.clone();
-    let fallback = spawn(
-        Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let fallback_hits_clone = fallback_hits_clone.clone();
-                async move {
-                    fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
-                    ok_handler().await
-                }
-            }),
-        ),
-    )
+    let fallback = spawn(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let fallback_hits_clone = fallback_hits_clone.clone();
+            async move {
+                fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
+                ok_handler().await
+            }
+        }),
+    ))
     .await;
 
     // unused port to force connect error
@@ -188,33 +186,33 @@ async fn does_not_fallback_on_non_retryable_client_error() {
     let fallback_hits = Arc::new(AtomicUsize::new(0));
 
     let primary_hits_clone = primary_hits.clone();
-    let primary = spawn(
-        Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let primary_hits_clone = primary_hits_clone.clone();
-                async move {
-                    primary_hits_clone.fetch_add(1, Ordering::SeqCst);
-                    (StatusCode::BAD_REQUEST, Json(json!({"error":{"message":"bad"}}))).into_response()
-                }
-            }),
-        ),
-    )
+    let primary = spawn(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let primary_hits_clone = primary_hits_clone.clone();
+            async move {
+                primary_hits_clone.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error":{"message":"bad"}})),
+                )
+                    .into_response()
+            }
+        }),
+    ))
     .await;
 
     let fallback_hits_clone = fallback_hits.clone();
-    let fallback = spawn(
-        Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let fallback_hits_clone = fallback_hits_clone.clone();
-                async move {
-                    fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
-                    ok_handler().await
-                }
-            }),
-        ),
-    )
+    let fallback = spawn(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let fallback_hits_clone = fallback_hits_clone.clone();
+            async move {
+                fallback_hits_clone.fetch_add(1, Ordering::SeqCst);
+                ok_handler().await
+            }
+        }),
+    ))
     .await;
 
     let gateway = start_gateway(vec![

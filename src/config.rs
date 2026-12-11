@@ -124,8 +124,11 @@ fn providers_from_env() -> anyhow::Result<Vec<ProviderConfig>> {
     // Optional single fallback via env for simple deployments.
     if let Ok(fallback_url) = env::var("FALLBACK_UPSTREAM_BASE_URL") {
         if !fallback_url.trim().is_empty() {
-            let fallback_key = env::var("FALLBACK_UPSTREAM_API_KEY")
-                .map_err(|_| anyhow::anyhow!("FALLBACK_UPSTREAM_API_KEY is required when FALLBACK_UPSTREAM_BASE_URL is set"))?;
+            let fallback_key = env::var("FALLBACK_UPSTREAM_API_KEY").map_err(|_| {
+                anyhow::anyhow!(
+                    "FALLBACK_UPSTREAM_API_KEY is required when FALLBACK_UPSTREAM_BASE_URL is set"
+                )
+            })?;
             if fallback_key.trim().is_empty() {
                 anyhow::bail!("FALLBACK_UPSTREAM_API_KEY must not be empty");
             }

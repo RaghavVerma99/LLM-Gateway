@@ -69,7 +69,8 @@ pub async fn chat_completions(
     } else {
         None
     };
-    if let (Some(cache_key), Some(stores), Some(ledger_ref)) = (&cache_key, &state.stores, &ledger) {
+    if let (Some(cache_key), Some(stores), Some(ledger_ref)) = (&cache_key, &state.stores, &ledger)
+    {
         let mut redis = stores.redis.clone();
         if let Some(hit) = crate::cache::get(&mut redis, cache_key).await? {
             ledger_ref
@@ -77,7 +78,11 @@ pub async fn chat_completions(
                 .await?;
             crate::metrics::Metrics::inc(&state.metrics.cache_hits);
             tracing::info!(request_id = %request_id, model = %model, "cache hit");
-            return Ok(byte_response(StatusCode::OK, &hit.content_type, hit.body.into()));
+            return Ok(byte_response(
+                StatusCode::OK,
+                &hit.content_type,
+                hit.body.into(),
+            ));
         }
     }
 
@@ -180,7 +185,9 @@ pub async fn chat_completions(
         Some(v) => v,
         None => {
             guard.release("upstream_unavailable").await;
-            return Err(last_err.unwrap_or_else(|| AppError::Upstream("no provider available".into())));
+            return Err(
+                last_err.unwrap_or_else(|| AppError::Upstream("no provider available".into()))
+            );
         }
     };
 

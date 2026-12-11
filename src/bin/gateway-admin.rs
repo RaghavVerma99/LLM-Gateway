@@ -196,7 +196,10 @@ async fn main() -> anyhow::Result<()> {
             .bind(note)
             .execute(&pool)
             .await?;
-            println!("reconciled={} ledger_id={ledger_id}", result.rows_affected());
+            println!(
+                "reconciled={} ledger_id={ledger_id}",
+                result.rows_affected()
+            );
         }
     }
 

@@ -32,10 +32,7 @@ pub fn key_for(user_id: Uuid, model: &str, payload: &Value) -> String {
     format!("{CACHE_PREFIX}{}", hex::encode(hasher.finalize()))
 }
 
-pub async fn get(
-    conn: &mut ConnectionManager,
-    key: &str,
-) -> Result<Option<CacheHit>, AppError> {
+pub async fn get(conn: &mut ConnectionManager, key: &str) -> Result<Option<CacheHit>, AppError> {
     let raw: Option<String> = conn.get(key).await?;
     let Some(raw) = raw else {
         return Ok(None);
@@ -70,9 +67,7 @@ pub async fn set(
         "content_type": content_type,
         "body": body_str,
     });
-    let _: () = conn
-        .set_ex(key, envelope.to_string(), ttl_secs)
-        .await?;
+    let _: () = conn.set_ex(key, envelope.to_string(), ttl_secs).await?;
     Ok(())
 }
 
@@ -120,16 +115,32 @@ mod tests {
     #[test]
     fn key_is_stable_for_object_key_order() {
         let user = Uuid::nil();
-        let a = key_for(user, "fake-model", &json!({"model":"fake-model","messages":[{"role":"user","content":"hi"}],"max_tokens":10}));
-        let b = key_for(user, "fake-model", &json!({"max_tokens":10,"messages":[{"role":"user","content":"hi"}],"model":"fake-model"}));
+        let a = key_for(
+            user,
+            "fake-model",
+            &json!({"model":"fake-model","messages":[{"role":"user","content":"hi"}],"max_tokens":10}),
+        );
+        let b = key_for(
+            user,
+            "fake-model",
+            &json!({"max_tokens":10,"messages":[{"role":"user","content":"hi"}],"model":"fake-model"}),
+        );
         assert_eq!(a, b);
     }
 
     #[test]
     fn key_changes_when_payload_changes() {
         let user = Uuid::nil();
-        let a = key_for(user, "fake-model", &json!({"messages":[{"role":"user","content":"hi"}]}));
-        let b = key_for(user, "fake-model", &json!({"messages":[{"role":"user","content":"bye"}]}));
+        let a = key_for(
+            user,
+            "fake-model",
+            &json!({"messages":[{"role":"user","content":"hi"}]}),
+        );
+        let b = key_for(
+            user,
+            "fake-model",
+            &json!({"messages":[{"role":"user","content":"bye"}]}),
+        );
         assert_ne!(a, b);
     }
 }

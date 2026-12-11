@@ -39,7 +39,11 @@ async fn spawn(app: Router) -> SocketAddr {
     addr
 }
 
-async fn start_gateway(upstream_base_url: String, stores: Stores, cache_enabled: bool) -> SocketAddr {
+async fn start_gateway(
+    upstream_base_url: String,
+    stores: Stores,
+    cache_enabled: bool,
+) -> SocketAddr {
     let config = Config {
         listen_addr: "127.0.0.1:0".to_string(),
         providers: vec![ProviderConfig {
@@ -171,7 +175,10 @@ async fn cache_hit_returns_same_response_without_upstream_or_budget_reservation(
         .unwrap();
     assert_eq!(first.status(), 200);
     let first_body: Value = first.json().await.unwrap();
-    assert_eq!(first_body["choices"][0]["message"]["content"], "cached hello");
+    assert_eq!(
+        first_body["choices"][0]["message"]["content"],
+        "cached hello"
+    );
 
     tokio::time::sleep(Duration::from_millis(150)).await;
 
@@ -188,7 +195,11 @@ async fn cache_hit_returns_same_response_without_upstream_or_budget_reservation(
 
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    assert_eq!(hits.load(Ordering::SeqCst), 1, "upstream should be called only once");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "upstream should be called only once"
+    );
 
     let statuses: Vec<String> = sqlx::query_scalar(
         "SELECT status FROM usage_ledger WHERE user_id = $1 ORDER BY created_at ASC",
@@ -197,7 +208,10 @@ async fn cache_hit_returns_same_response_without_upstream_or_budget_reservation(
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(statuses, vec!["settled".to_string(), "cache_hit".to_string()]);
+    assert_eq!(
+        statuses,
+        vec!["settled".to_string(), "cache_hit".to_string()]
+    );
 
     let (reserved, spent): (i64, i64) =
         sqlx::query_as("SELECT reserved_micro, spent_micro FROM budgets WHERE user_id = $1")

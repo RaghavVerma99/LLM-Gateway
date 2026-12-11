@@ -42,7 +42,12 @@ impl SettlementGuard {
                     if let Some(m) = &self.metrics {
                         Metrics::inc(&m.reservations_settled);
                     }
-                    tracing::info!(actual_micro, prompt_tokens, completion_tokens, "ledger settled");
+                    tracing::info!(
+                        actual_micro,
+                        prompt_tokens,
+                        completion_tokens,
+                        "ledger settled"
+                    );
                 }
                 Err(err) => tracing::error!(error = %err, "failed to settle ledger"),
             }
