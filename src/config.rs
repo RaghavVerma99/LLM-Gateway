@@ -33,6 +33,10 @@ pub struct Config {
     pub auth_mode: AuthMode,
     pub default_max_tokens: i64,
 
+    // Cache (non-streaming only)
+    pub cache_enabled: bool,
+    pub cache_ttl: Duration,
+
     // Storage (required when auth_mode = Required)
     pub database_url: Option<String>,
     pub redis_url: Option<String>,
@@ -65,12 +69,20 @@ impl Config {
             anyhow::bail!("at least one upstream provider must be configured");
         }
 
+        let cache_enabled = match env::var("CACHE_ENABLED").as_deref() {
+            Ok("1") | Ok("true") | Ok("yes") | Ok("on") => true,
+            Ok("0") | Ok("false") | Ok("no") | Ok("off") | Ok("") | Err(_) => false,
+            Ok(other) => anyhow::bail!("CACHE_ENABLED must be true/false, got {other:?}"),
+        };
+
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             providers,
             max_body_bytes: env_parsed("MAX_BODY_BYTES", 10 * 1024 * 1024),
             auth_mode,
             default_max_tokens: env_parsed("DEFAULT_MAX_TOKENS", 1024),
+            cache_enabled,
+            cache_ttl: Duration::from_secs(env_parsed("CACHE_TTL_SECS", 300)),
             database_url,
             redis_url,
         })
