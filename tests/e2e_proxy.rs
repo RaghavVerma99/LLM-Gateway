@@ -197,6 +197,20 @@ async fn proxies_sse_stream_and_requests_usage_in_final_chunk() {
 }
 
 #[tokio::test]
+async fn metrics_endpoint_reports_counters() {
+    let gateway = start_gateway("http://127.0.0.1:9".to_string()).await;
+    let response = reqwest::Client::new()
+        .get(format!("http://{gateway}/metrics"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["requests_total"], 0);
+    assert!(body.get("cache_hits").is_some());
+}
+
+#[tokio::test]
 async fn rejects_unknown_models_before_calling_upstream() {
     let last_payload = Arc::new(Mutex::new(None));
     let fake = spawn(
