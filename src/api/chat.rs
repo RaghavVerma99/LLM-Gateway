@@ -54,6 +54,25 @@ pub async fn chat_completions(
         .as_ref()
         .map(|stores| Arc::new(Ledger::new(stores.pg.clone())));
 
+    let payload = provider::prepare_payload(&input, state.config.default_max_tokens, stream);
+
+    // Non-streaming cache: return cached response without reserving budget or calling upstream.
+    let cache_key = if state.config.cache_enabled && !stream && user.authenticated() {
+        Some(crate::cache::key_for(user.user_id, &model, &payload))
+    } else {
+        None
+    };
+    if let (Some(cache_key), Some(stores), Some(ledger_ref)) = (&cache_key, &state.stores, &ledger) {
+        let mut redis = stores.redis.clone();
+        if let Some(hit) = crate::cache::get(&mut redis, cache_key).await? {
+            ledger_ref
+                .record_cache_hit(user.user_id, Some(user.key_id), &request_id, &model)
+                .await?;
+            tracing::info!(request_id = %request_id, model = %model, "cache hit");
+            return Ok(byte_response(StatusCode::OK, &hit.content_type, hit.body.into()));
+        }
+    }
+
     // Rate limit, then reserve budget before touching the provider.
     let reservation = if user.authenticated() {
         let stores = state
@@ -85,8 +104,6 @@ pub async fn chat_completions(
     };
 
     let guard = SettlementGuard::new(ledger, reservation);
-
-    let payload = provider::prepare_payload(&input, state.config.default_max_tokens, stream);
 
     let mut last_err: Option<AppError> = None;
     let mut selected: Option<(String, reqwest::Response)> = None;
@@ -186,14 +203,33 @@ pub async fn chat_completions(
         }
     };
 
-    match usage_from_json(&bytes) {
+    let settled = match usage_from_json(&bytes) {
         Some((prompt_tokens, completion_tokens)) => {
             let actual = pricing::actual_cost_micro(prompt_tokens, completion_tokens, price);
             guard.settle(actual, prompt_tokens, completion_tokens).await;
+            true
         }
         None => {
             // Provider did not report usage: charge the reservation and flag it.
             guard.unconfirmed().await;
+            false
+        }
+    };
+
+    if settled {
+        if let (Some(cache_key), Some(stores)) = (cache_key, &state.stores) {
+            let mut redis = stores.redis.clone();
+            if let Err(err) = crate::cache::set(
+                &mut redis,
+                &cache_key,
+                &bytes,
+                &content_type,
+                state.config.cache_ttl.as_secs(),
+            )
+            .await
+            {
+                tracing::warn!(error = %err, "failed to store cache entry");
+            }
         }
     }
 

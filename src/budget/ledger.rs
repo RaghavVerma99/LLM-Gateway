@@ -215,4 +215,30 @@ impl Ledger {
             .await?;
         Ok(())
     }
+
+    /// Record a cache hit with no budget reservation/spend.
+    pub async fn record_cache_hit(
+        &self,
+        user_id: Uuid,
+        api_key_id: Option<Uuid>,
+        request_id: &str,
+        model: &str,
+    ) -> Result<(), AppError> {
+        sqlx::query(
+            r#"
+            INSERT INTO usage_ledger
+                (id, request_id, user_id, api_key_id, model, provider,
+                 prompt_tokens, completion_tokens, reserved_micro, actual_micro, status, settled_at)
+            VALUES ($1, $2, $3, $4, $5, 'cache', NULL, NULL, 0, 0, 'cache_hit', now())
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(request_id)
+        .bind(user_id)
+        .bind(api_key_id)
+        .bind(model)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
