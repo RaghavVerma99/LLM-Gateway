@@ -19,7 +19,7 @@ The demo should make that visible: run requests through a fake provider, flip fa
 | Phase 2 — Control plane | Users/API keys, SHA-256 key auth, Redis fixed-window RPM, Postgres schema, admin CLI, config validation | Complete | `src/auth/*`, `src/limits/mod.rs`, `src/store/*`, `migrations/0001_init.sql`, `src/bin/gateway-admin.rs` |
 | Phase 3 — Budget correctness | Reserve → settle ledger, unconfirmed on missing usage/drop, release on pre-body upstream failure, fake provider failure injection | Complete | `src/budget/*`, `src/fake/*`, `tests/ledger_pg.rs`, `tests/fake_provider.rs` |
 | Phase 4 — Reliability & routing | Provider chain, retries, fallback, cache, decision metrics | Core implemented (2026-12-12) | `src/config.rs`, `src/api/chat.rs`, `src/cache/*`, `src/metrics.rs`, `tests/fallback.rs`, `tests/cache.rs` |
-| Phase 5 — Product surface | Dashboard, demo panel, deployment polish, circuit breaker | Planned (next) | — |
+| Phase 5 — Product surface | Dashboard, demo panel, deployment polish, circuit breaker | Core implemented (2026-12-12) | `src/stats.rs`, `src/demo.rs`, `src/circuit.rs`, `Dockerfile`, `Makefile` |
 
 ### What is proven now
 
@@ -35,14 +35,15 @@ The demo should make that visible: run requests through a fake provider, flip fa
 
 ### Known gaps (remaining)
 
-- No circuit breaker / provider health scoring yet (fallback is reactive per-request).
-- Retry policy is fixed/bounded and not per-provider configurable.
+- Circuit breaker is simple/in-memory (no distributed health scoring, no half-open state).
+- Retry policy is configurable by count but not per-provider/per-error policy.
 - Rate limiting is fixed-window RPM only (no token-bucket, no spend-rate limit).
 - Budgets are lifetime caps; monthly periods are deferred.
 - Prompt token estimate is heuristic (`payload_bytes / 4 + 16`); actuals come from provider usage.
 - Price table is hardcoded.
 - Cache is exact-match, non-streaming only, Redis TTL-based; no invalidation API.
-- No dashboard/"Break it" panel and no production deployment artifacts yet.
+- Dashboard is minimal (aggregates only; no latency histograms/charts).
+- Ops endpoints need stronger auth/RBAC for production.
 
 ## Phase 4 — Reliability & Cost-Safe Routing (core implemented)
 
@@ -84,23 +85,29 @@ The demo should make that visible: run requests through a fake provider, flip fa
 - [x] Cache hit returns the same response without an upstream call and without reserving budget.
 - [x] Tests cover primary 5xx fallback, transport fallback, non-retryable 4xx no-fallback, midstream unconfirmed, cache hit no upstream.
 
-## Next Phase: Phase 5 — Product Surface & Ops Hardening
+## Phase 5 — Product Surface & Ops Hardening (core implemented)
 
 **Goal:** make the system easy to operate and demo.
 
-### Scope
+### Implemented
 
-- Minimal dashboard (tokens, spend, reserved, unconfirmed, requests, latency, provider mix).
-- "Break it" demo panel wired to fake-provider failure modes.
-- Deployment docs/artifacts (Docker image, env reference, health checks, migrations).
-- Circuit breaker/cooldown policy and richer retry configuration.
-- Unconfirmed reconciliation workflow polish (admin/API).
+- `/stats` DB-backed snapshot (tokens/spend/reserved/unconfirmed/provider mix) and `/dashboard` UI.
+- Minimal `/demo` "Break it" panel wired to fake-provider failure modes.
+- Simple in-memory circuit breaker/cooldown per provider (`CIRCUIT_BREAKER_*`).
+- Configurable retry attempts (`RETRY_MAX_ATTEMPTS`) and optional `ADMIN_TOKEN` for stats.
+- Dockerfile, Makefile, and env docs updated.
 
-### Exit criteria
+### Exit criteria (status)
 
-- A new user can run the gateway locally in minutes.
-- A demo can show a failure mode and the resulting ledger state without touching a real provider.
-- Dashboard shows real data from Postgres/Redis.
+- [x] A new user can run the gateway locally in minutes (docker-compose + env + admin CLI).
+- [x] A demo can show a failure mode and inspect resulting ledger/metrics without a real provider (`/demo`, `/dashboard`, `/stats`, fake provider).
+- [x] Dashboard shows real data from Postgres.
+
+### Remaining polish
+
+- Richer latency histograms/charts and auth for ops UI.
+- Production deployment artifacts (image publish, monitoring, runbooks).
+- Distributed circuit breaker / health scoring and configurable retry policies.
 
 ## Decision Backlog
 

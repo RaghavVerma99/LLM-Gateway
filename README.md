@@ -2,7 +2,7 @@
 
 **One API in, one API out.** A Rust gateway that sits between applications and model providers and handles API keys, rate limits, budgets, failures and (soon) caching — so every application talks to a single controlled entry point.
 
-**Status:** Phases 1–4 core implemented (audited 2026-12-11, Phase 4 hardening pass 2026-12-12) · Phase 5 planned. See [`docs/PLAN.md`](docs/PLAN.md) for the audited status, vision, and remaining scope.
+**Status:** Phases 1–5 core implemented (Phase 4/5 hardening pass 2026-12-12) · ops/product polish ongoing. See [`docs/PLAN.md`](docs/PLAN.md) for the audited status, vision, and remaining scope.
 
 ---
 
@@ -50,7 +50,9 @@ Without a gateway, every application re-implements provider SDKs, keys, retries,
 | 7 | Provider chain with bounded retries and fallback (pre-body only) | ✅ Implemented (Phase 4 core) |
 | 8 | Exact-match, user-scoped non-streaming response cache (Redis TTL) | ✅ Implemented (Phase 4 core) |
 | 9 | Basic metrics endpoint + decision logs | ✅ Implemented (Phase 4 core) |
-| 10 | Token, cost and latency dashboard / demo panel | Planned — Phase 5 |
+| 10 | Dashboard (`/dashboard`) + stats API (`/stats`) from DB | ✅ Implemented (Phase 5 core) |
+| 11 | Minimal "Break it" demo page (`/demo`) | ✅ Implemented (Phase 5 core) |
+| 12 | Simple circuit breaker / cooldown per provider | ✅ Implemented (Phase 5 core) |
 
 ---
 
@@ -158,6 +160,10 @@ curl http://localhost:8080/v1/chat/completions \
 | `FALLBACK_UPSTREAM_BASE_URL` | Optional fallback provider base URL | unset |
 | `FALLBACK_UPSTREAM_API_KEY` | Fallback provider API key (required if fallback URL set) | unset |
 | `PROVIDERS_JSON` | JSON provider chain (overrides legacy upstream env vars) | unset |
+| `RETRY_MAX_ATTEMPTS` | Max attempts per provider for safe pre-body failures | `2` |
+| `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | Consecutive failures before opening circuit (`0` disables) | `3` |
+| `CIRCUIT_BREAKER_COOLDOWN_SECS` | Circuit open duration in seconds | `15` |
+| `ADMIN_TOKEN` | Token protecting `/stats` (also accepted as bearer) | unset (open in local/dev) |
 | `FAKE_PORT` | Fake provider port | `9999` |
 
 ---
@@ -258,7 +264,7 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 
 ## 11. Known Limitations
 
-- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429); there is no circuit breaker yet.
+- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429); circuit breaker is a simple in-memory consecutive-failure cooldown (no distributed state).
 - Cache is non-streaming only, exact-match, user-scoped, Redis TTL-based; no invalidation API.
 - Rate limits are fixed-window RPM per key only; spend is bounded by the budget ledger.
 - Budgets are lifetime caps; monthly periods are deferred.
@@ -266,7 +272,8 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 - The price table is hardcoded in `src/budget/pricing.rs` — unknown models are rejected before reservation.
 - Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed).
 - `AUTH_MODE=off` disables auth/rate-limit/budget enforcement and is intended for local demos and tests only.
-- No dashboard / "Break it" panel and no production deployment artifacts yet — Phase 5.
+- `/stats` is protected only by optional `ADMIN_TOKEN` (if unset, it is open for local/dev use).
+- Dashboard is minimal (DB aggregates + metrics endpoint), not a full observability stack.
 
 ---
 
@@ -288,24 +295,28 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 - [x] Basic decision logs and `/metrics` snapshot endpoint.
 - [x] Admin commands to list/resolve unconfirmed rows.
 
-**Public demo / interview bar (next focus)**
+**Phase 5 core (implemented)**
+
+- [x] `/stats` DB-backed snapshot (tokens/spend/reserved/unconfirmed/provider mix) and `/dashboard` UI.
+- [x] Minimal `/demo` "Break it" page wired to fake-provider failure modes.
+- [x] Simple in-memory circuit breaker/cooldown per provider.
+- [x] Configurable retry attempts and admin-token protection for stats.
+- [x] Dockerfile + Makefile + env docs.
+
+**Public demo / interview bar (remaining)**
 
 - [x] Fake provider supports `ok` / `error` / `midstream` failure injection.
 - [x] Failure-mode tests exist in repo (`tests/ledger_pg.rs`, `tests/fake_provider.rs`, `tests/e2e_proxy.rs`, `tests/e2e_ledger.rs`, `tests/fallback.rs`, `tests/cache.rs`).
-- [x] End-to-end auth+DB test proves ledger state for midstream missing-usage, read-timeout, and pre-body upstream error (`tests/e2e_ledger.rs`, requires `TEST_DATABASE_URL` + `TEST_REDIS_URL`).
-- [ ] "Break it" panel / demo UI works.
+- [x] End-to-end auth+DB test proves ledger state for midstream missing-usage, read-timeout, and pre-body upstream error.
+- [x] "Break it" panel / demo UI exists (`/demo`).
 - [ ] Public demo deployment (gateway + fake provider + Postgres/Redis) with zero real-provider cost.
 
-**Shippable product (Phase 5)**
+**Remaining polish**
 
-- [ ] Token / cost / latency dashboard and richer operational metrics.
-- [ ] "Break it" demo panel wired to failure modes.
-- [ ] Production deployment artifacts (Docker image, env/ops docs, monitoring).
-- [ ] Circuit breaker / provider health policy.
-
-### Next plan
-
-Phase 4 core is in place. The next focus is **Phase 5 — Product Surface & Ops Hardening**: demo UI/panel, dashboard, deployment artifacts, and circuit-breaker/reconciliation polish. Remaining details are tracked in [`docs/PLAN.md`](docs/PLAN.md).
+- [ ] Richer dashboard charts/latency histograms.
+- [ ] Stronger admin auth / RBAC for ops endpoints.
+- [ ] Production deployment artifacts (image publish, monitoring, runbooks).
+- [ ] Distributed circuit breaker / health scoring.
 
 ---
 
