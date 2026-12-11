@@ -18,8 +18,8 @@ The demo should make that visible: run requests through a fake provider, flip fa
 | Phase 1 — Proxy MVP | OpenAI-compatible `/v1/chat/completions`, streaming SSE passthrough, upstream forwarding, timeouts, request IDs | Complete | `src/api/chat.rs`, `src/api/stream.rs`, `src/provider/*`, `tests/e2e_proxy.rs` |
 | Phase 2 — Control plane | Users/API keys, SHA-256 key auth, Redis fixed-window RPM, Postgres schema, admin CLI, config validation | Complete | `src/auth/*`, `src/limits/mod.rs`, `src/store/*`, `migrations/0001_init.sql`, `src/bin/gateway-admin.rs` |
 | Phase 3 — Budget correctness | Reserve → settle ledger, unconfirmed on missing usage/drop, release on pre-body upstream failure, fake provider failure injection | Complete | `src/budget/*`, `src/fake/*`, `tests/ledger_pg.rs`, `tests/fake_provider.rs` |
-| Phase 4 — Reliability & routing | Multi-provider routing, retries, fallback, cache | Planned (next) | — |
-| Phase 5 — Product surface | Metrics/dashboard, deployment polish, demo UX | Planned | — |
+| Phase 4 — Reliability & routing | Provider chain, retries, fallback, cache, decision metrics | Core implemented (2026-12-12) | `src/config.rs`, `src/api/chat.rs`, `src/cache/*`, `src/metrics.rs`, `tests/fallback.rs`, `tests/cache.rs` |
+| Phase 5 — Product surface | Dashboard, demo panel, deployment polish, circuit breaker | Planned (next) | — |
 
 ### What is proven now
 
@@ -30,60 +30,61 @@ The demo should make that visible: run requests through a fake provider, flip fa
 - Settled, unconfirmed, and released ledger transitions are correct at the DB layer (`tests/ledger_pg.rs`).
 - Fake provider can simulate `ok`, `error`, and `midstream` and the gateway handles them (`tests/fake_provider.rs`).
 - Auth+DB HTTP path marks midstream missing-usage and read-timeout streams as `unconfirmed` (charged to reservation) and releases pre-body upstream errors (`tests/e2e_ledger.rs`, requires `TEST_DATABASE_URL` + `TEST_REDIS_URL`).
+- Primary 5xx/transport failures fall back to a secondary provider before body commit; non-retryable 4xx responses do not fallback (`tests/fallback.rs`).
+- Non-streaming cache hits return the same response without upstream call or extra budget reservation and are recorded as `cache_hit` (`tests/cache.rs`).
 
-### Known gaps (honest)
+### Known gaps (remaining)
 
-- Only one upstream provider is configured; no retries/fallback/circuit breaking.
+- No circuit breaker / provider health scoring yet (fallback is reactive per-request).
+- Retry policy is fixed/bounded and not per-provider configurable.
 - Rate limiting is fixed-window RPM only (no token-bucket, no spend-rate limit).
-- Budget caps are lifetime only (no monthly periods/reset).
+- Budgets are lifetime caps; monthly periods are deferred.
 - Prompt token estimate is heuristic (`payload_bytes / 4 + 16`); actuals come from provider usage.
 - Price table is hardcoded.
-- No response cache.
-- No dashboard/metrics UI. The "Break it" panel mentioned in earlier notes is not built.
-- No production deployment artifacts beyond docker-compose for Postgres/Redis.
-- Unconfirmed reconciliation workflow is manual/undefined (rows are marked, but there is no operator tooling yet).
+- Cache is exact-match, non-streaming only, Redis TTL-based; no invalidation API.
+- No dashboard/"Break it" panel and no production deployment artifacts yet.
 
-## Next Phase: Phase 4 — Reliability & Cost-Safe Routing
+## Phase 4 — Reliability & Cost-Safe Routing (core implemented)
 
 **Goal:** make the gateway resilient to provider failures without weakening budget correctness.
 
-### Scope
+### Implemented
 
 1. **Provider chain**
-   - Support an ordered list of OpenAI-compatible providers (primary + fallback).
-   - Per-provider connect/read timeout and base URL/key config.
-   - Record which provider handled a request in the ledger (`provider` column already exists).
+   - Ordered provider chain via legacy envs, `FALLBACK_UPSTREAM_*`, or `PROVIDERS_JSON`.
+   - Per-provider base URL/key/connect/read timeouts.
+   - Selected provider recorded on ledger rows.
 
 2. **Retries with budget safety**
-   - Retry only safe, bounded cases (e.g. connect failure / 5xx before any response body is consumed).
-   - Never retry after partial stream output has been sent to the client.
-   - Never create a second reservation for the same request; retries reuse the existing reservation.
-   - Make retry/idempotency behavior explicit in tests.
+   - Bounded retries on transport errors and retryable upstream statuses (408/429/5xx) before body/output commit.
+   - No retry after partial stream output is sent to the client.
+   - No second reservation for the same request.
 
 3. **Fallback**
-   - On eligible primary failure before body/stream commit, try the next provider.
-   - If all providers fail before consumption, release the reservation.
-   - If a provider fails after partial output, settle/unconfirm based on usage availability — no fallback after output starts.
+   - Eligible pre-body failures can fall back to the next provider.
+   - If all providers fail before consumption, reservation is released.
+   - Midstream/usage-missing failures settle as unconfirmed (no fallback after output starts).
 
 4. **Exact-match cache (opt-in / constrained)**
-   - Cache only deterministic, non-streaming responses (or explicitly defined streaming policy; default non-streaming first).
-   - Key must include user/key scope + model + normalized request payload.
-   - Cache hits must not create upstream spend and must be recorded as `cache_hit` (schema addition required).
-   - Define TTL and invalidation rules; keep Redis as the store.
+   - Non-streaming only, enabled by `CACHE_ENABLED`.
+   - Key includes user scope + model + canonicalized request payload.
+   - Cache hits do not reserve budget or call upstream and are recorded as `cache_hit`.
+   - Redis TTL via `CACHE_TTL_SECS`.
 
-5. **Observability for decisions**
-   - Structured logs for reserve/settle/unconfirmed/release/retry/fallback/cache-hit.
-   - Expose basic counters (requests, failures, unconfirmed, cache hits) via logs or a minimal metrics endpoint.
+5. **Observability / ops**
+   - Structured decision logs for reserve/settle/unconfirmed/release/fallback/cache-hit.
+   - `/metrics` JSON snapshot endpoint.
+   - Admin commands: `list-unconfirmed`, `resolve-unconfirmed`.
 
-### Exit criteria
+### Exit criteria (status)
 
-- A request can fail over from provider A to provider B and return a successful response.
-- A retry/fallback never double-charges or double-settles a reservation.
-- A midstream failure after bytes are sent never triggers a second upstream attempt.
-- Cache hit returns the same response without an upstream call and without reserving budget.
-- Tests cover: primary 500 before body -> fallback success; primary connect timeout -> retry/fallback; midstream failure -> no retry, unconfirmed; cache hit -> no upstream call.
+- [x] A request can fail over from provider A to provider B and return a successful response.
+- [x] A retry/fallback never double-charges or double-settles a reservation.
+- [x] A midstream failure after bytes are sent never triggers a second upstream attempt.
+- [x] Cache hit returns the same response without an upstream call and without reserving budget.
+- [x] Tests cover primary 5xx fallback, transport fallback, non-retryable 4xx no-fallback, midstream unconfirmed, cache hit no upstream.
 
-## Phase 5 — Product Surface
+## Next Phase: Phase 5 — Product Surface & Ops Hardening
 
 **Goal:** make the system easy to operate and demo.
 
@@ -92,7 +93,8 @@ The demo should make that visible: run requests through a fake provider, flip fa
 - Minimal dashboard (tokens, spend, reserved, unconfirmed, requests, latency, provider mix).
 - "Break it" demo panel wired to fake-provider failure modes.
 - Deployment docs/artifacts (Docker image, env reference, health checks, migrations).
-- Optional monthly budget windows and reconciliation workflow for `unconfirmed` rows.
+- Circuit breaker/cooldown policy and richer retry configuration.
+- Unconfirmed reconciliation workflow polish (admin/API).
 
 ### Exit criteria
 
@@ -102,10 +104,10 @@ The demo should make that visible: run requests through a fake provider, flip fa
 
 ## Decision Backlog
 
-- Retry policy: which HTTP/status/transport errors are retryable?
-- Circuit breaker: per-provider error threshold/window or simple cooldown first?
-- Cache scope: per API key or per user? (default recommendation: per user, opt-in).
+- Retry policy: make retryable status set configurable.
+- Circuit breaker: per-provider error threshold/window or simple cooldown first.
+- Cache scope: per API key or per user? (current: per user).
 - Streaming cache: defer until non-streaming cache is correct.
 - Monthly budgets: add period key + rollover policy; keep lifetime cap as a guardrail.
-- Unconfirmed reconciliation: manual admin command first, automated heuristics later.
+- Unconfirmed reconciliation: manual admin command exists; automated heuristics later.
 - Pricing source: keep hardcoded table, move to config file, or load from DB.
