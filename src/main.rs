@@ -5,7 +5,7 @@ use tracing_subscriber::EnvFilter;
 
 use llm_gateway::app::build_router;
 use llm_gateway::config::Config;
-use llm_gateway::state::AppState;
+use llm_gateway::state::{AppState, ProviderRuntime};
 use llm_gateway::store;
 
 #[tokio::main]
@@ -23,15 +23,22 @@ async fn main() -> anyhow::Result<()> {
         store::migrate(stores).await?;
     }
 
-    let client = reqwest::Client::builder()
-        .connect_timeout(config.connect_timeout)
-        // Per-read timeout: SSE generations can run for minutes, so a total
-        // request timeout would wrongly kill healthy streams.
-        .read_timeout(config.read_timeout)
-        .build()?;
+    let mut providers = Vec::with_capacity(config.providers.len());
+    for provider in &config.providers {
+        let client = reqwest::Client::builder()
+            .connect_timeout(provider.connect_timeout)
+            // Per-read timeout: SSE generations can run for minutes, so a total
+            // request timeout would wrongly kill healthy streams.
+            .read_timeout(provider.read_timeout)
+            .build()?;
+        providers.push(ProviderRuntime {
+            config: provider.clone(),
+            client,
+        });
+    }
 
     let state = AppState {
-        client,
+        providers: Arc::new(providers),
         config: config.clone(),
         stores: stores.map(Arc::new),
     };
@@ -41,8 +48,8 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.listen_addr).await?;
     info!(
         addr = %config.listen_addr,
-        upstream = %config.upstream_base_url,
-        read_timeout_secs = config.read_timeout.as_secs(),
+        primary_upstream = %config.primary_provider().base_url,
+        providers = config.providers.len(),
         auth_mode = ?config.auth_mode,
         "llm-gateway listening"
     );

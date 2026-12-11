@@ -1,23 +1,24 @@
 use reqwest::Response;
 use serde_json::Value;
 
-use crate::config::Config;
+use crate::config::ProviderConfig;
 use crate::error::AppError;
 
-/// Send a chat completion request to the configured OpenAI-compatible upstream.
+/// Send a chat completion request to a configured OpenAI-compatible upstream.
 pub async fn send(
     client: &reqwest::Client,
-    config: &Config,
+    provider: &ProviderConfig,
     payload: &Value,
 ) -> Result<Response, AppError> {
     let url = format!(
         "{}/v1/chat/completions",
-        config.upstream_base_url.trim_end_matches('/')
+        provider.base_url.trim_end_matches('/')
     );
 
     client
         .post(&url)
-        .bearer_auth(&config.upstream_api_key)
+        .bearer_auth(&provider.api_key)
+        .timeout(provider.read_timeout)
         .json(payload)
         .send()
         .await

@@ -11,14 +11,20 @@ pub enum AuthMode {
 }
 
 #[derive(Clone, Debug)]
+pub struct ProviderConfig {
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub connect_timeout: Duration,
+    pub read_timeout: Duration,
+}
+
+#[derive(Clone, Debug)]
 pub struct Config {
     pub listen_addr: String,
 
-    // Upstream provider
-    pub upstream_base_url: String,
-    pub upstream_api_key: String,
-    pub connect_timeout: Duration,
-    pub read_timeout: Duration,
+    /// Ordered provider chain. The first is primary; remaining are fallbacks.
+    pub providers: Vec<ProviderConfig>,
 
     // HTTP limits
     pub max_body_bytes: usize,
@@ -34,16 +40,6 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
-        let upstream_api_key = env::var("UPSTREAM_API_KEY")
-            .map_err(|_| anyhow::anyhow!("UPSTREAM_API_KEY is required"))?;
-        if upstream_api_key.trim().is_empty() {
-            anyhow::bail!("UPSTREAM_API_KEY must not be empty");
-        }
-
-        let upstream_base_url =
-            env::var("UPSTREAM_BASE_URL").unwrap_or_else(|_| "https://api.openai.com".to_string());
-        let upstream_base_url = normalize_base_url(&upstream_base_url);
-
         let auth_mode = match env::var("AUTH_MODE").as_deref() {
             Ok("required") | Err(_) => AuthMode::Required,
             Ok("off") | Ok("disabled") => AuthMode::Disabled,
@@ -64,12 +60,14 @@ impl Config {
             }
         }
 
+        let providers = providers_from_env()?;
+        if providers.is_empty() {
+            anyhow::bail!("at least one upstream provider must be configured");
+        }
+
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
-            upstream_base_url,
-            upstream_api_key,
-            connect_timeout: Duration::from_secs(env_parsed("UPSTREAM_CONNECT_TIMEOUT_SECS", 10)),
-            read_timeout: Duration::from_secs(env_parsed("UPSTREAM_READ_TIMEOUT_SECS", 60)),
+            providers,
             max_body_bytes: env_parsed("MAX_BODY_BYTES", 10 * 1024 * 1024),
             auth_mode,
             default_max_tokens: env_parsed("DEFAULT_MAX_TOKENS", 1024),
@@ -77,6 +75,111 @@ impl Config {
             redis_url,
         })
     }
+
+    pub fn primary_provider(&self) -> &ProviderConfig {
+        &self.providers[0]
+    }
+}
+
+fn providers_from_env() -> anyhow::Result<Vec<ProviderConfig>> {
+    if let Ok(raw) = env::var("PROVIDERS_JSON") {
+        if !raw.trim().is_empty() {
+            return parse_providers_json(&raw);
+        }
+    }
+
+    // Backward-compatible single-provider config.
+    let upstream_api_key = env::var("UPSTREAM_API_KEY")
+        .map_err(|_| anyhow::anyhow!("UPSTREAM_API_KEY is required"))?;
+    if upstream_api_key.trim().is_empty() {
+        anyhow::bail!("UPSTREAM_API_KEY must not be empty");
+    }
+
+    let upstream_base_url =
+        env::var("UPSTREAM_BASE_URL").unwrap_or_else(|_| "https://api.openai.com".to_string());
+    let upstream_base_url = normalize_base_url(&upstream_base_url);
+    let connect_timeout = Duration::from_secs(env_parsed("UPSTREAM_CONNECT_TIMEOUT_SECS", 10));
+    let read_timeout = Duration::from_secs(env_parsed("UPSTREAM_READ_TIMEOUT_SECS", 60));
+
+    let mut providers = vec![ProviderConfig {
+        name: env::var("UPSTREAM_NAME").unwrap_or_else(|_| "primary".to_string()),
+        base_url: upstream_base_url,
+        api_key: upstream_api_key,
+        connect_timeout,
+        read_timeout,
+    }];
+
+    // Optional single fallback via env for simple deployments.
+    if let Ok(fallback_url) = env::var("FALLBACK_UPSTREAM_BASE_URL") {
+        if !fallback_url.trim().is_empty() {
+            let fallback_key = env::var("FALLBACK_UPSTREAM_API_KEY")
+                .map_err(|_| anyhow::anyhow!("FALLBACK_UPSTREAM_API_KEY is required when FALLBACK_UPSTREAM_BASE_URL is set"))?;
+            if fallback_key.trim().is_empty() {
+                anyhow::bail!("FALLBACK_UPSTREAM_API_KEY must not be empty");
+            }
+            providers.push(ProviderConfig {
+                name: env::var("FALLBACK_UPSTREAM_NAME").unwrap_or_else(|_| "fallback".to_string()),
+                base_url: normalize_base_url(&fallback_url),
+                api_key: fallback_key,
+                connect_timeout: Duration::from_secs(env_parsed(
+                    "FALLBACK_UPSTREAM_CONNECT_TIMEOUT_SECS",
+                    providers[0].connect_timeout.as_secs(),
+                )),
+                read_timeout: Duration::from_secs(env_parsed(
+                    "FALLBACK_UPSTREAM_READ_TIMEOUT_SECS",
+                    providers[0].read_timeout.as_secs(),
+                )),
+            });
+        }
+    }
+
+    Ok(providers)
+}
+
+#[derive(serde::Deserialize)]
+struct ProviderConfigJson {
+    name: String,
+    base_url: String,
+    api_key: String,
+    #[serde(default = "default_connect_timeout_secs")]
+    connect_timeout_secs: u64,
+    #[serde(default = "default_read_timeout_secs")]
+    read_timeout_secs: u64,
+}
+
+fn default_connect_timeout_secs() -> u64 {
+    10
+}
+fn default_read_timeout_secs() -> u64 {
+    60
+}
+
+fn parse_providers_json(raw: &str) -> anyhow::Result<Vec<ProviderConfig>> {
+    let items: Vec<ProviderConfigJson> = serde_json::from_str(raw)
+        .map_err(|e| anyhow::anyhow!("PROVIDERS_JSON must be a JSON array: {e}"))?;
+    if items.is_empty() {
+        anyhow::bail!("PROVIDERS_JSON must contain at least one provider");
+    }
+    let mut providers = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        if item.name.trim().is_empty() {
+            anyhow::bail!("PROVIDERS_JSON[{idx}].name must not be empty");
+        }
+        if item.api_key.trim().is_empty() {
+            anyhow::bail!("PROVIDERS_JSON[{idx}].api_key must not be empty");
+        }
+        if item.base_url.trim().is_empty() {
+            anyhow::bail!("PROVIDERS_JSON[{idx}].base_url must not be empty");
+        }
+        providers.push(ProviderConfig {
+            name: item.name,
+            base_url: normalize_base_url(&item.base_url),
+            api_key: item.api_key,
+            connect_timeout: Duration::from_secs(item.connect_timeout_secs),
+            read_timeout: Duration::from_secs(item.read_timeout_secs),
+        });
+    }
+    Ok(providers)
 }
 
 fn env_parsed<T>(key: &str, default: T) -> T

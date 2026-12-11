@@ -25,8 +25,8 @@ use uuid::Uuid;
 
 use llm_gateway::app::build_router;
 use llm_gateway::auth::keys;
-use llm_gateway::config::{AuthMode, Config};
-use llm_gateway::state::AppState;
+use llm_gateway::config::{AuthMode, Config, ProviderConfig};
+use llm_gateway::state::{AppState, ProviderRuntime};
 use llm_gateway::store::Stores;
 
 async fn test_stores() -> Option<Stores> {
@@ -130,24 +130,34 @@ async fn start_gateway_with_timeouts(
 ) -> SocketAddr {
     let config = Config {
         listen_addr: "127.0.0.1:0".to_string(),
-        upstream_base_url,
-        upstream_api_key: "test-upstream-key".to_string(),
-        connect_timeout,
-        read_timeout,
+        providers: vec![ProviderConfig {
+            name: "test".to_string(),
+            base_url: upstream_base_url,
+            api_key: "test-upstream-key".to_string(),
+            connect_timeout,
+            read_timeout,
+        }],
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Required,
         default_max_tokens: 256,
         database_url: Some("test".into()),
         redis_url: Some("test".into()),
     };
-    let client = reqwest::Client::builder()
-        .connect_timeout(config.connect_timeout)
-        .read_timeout(config.read_timeout)
-        .build()
-        .unwrap();
+    let mut providers = Vec::new();
+    for p in &config.providers {
+        let client = reqwest::Client::builder()
+            .connect_timeout(p.connect_timeout)
+            .read_timeout(p.read_timeout)
+            .build()
+            .unwrap();
+        providers.push(ProviderRuntime {
+            config: p.clone(),
+            client,
+        });
+    }
     let state = AppState {
         config: Arc::new(config),
-        client,
+        providers: Arc::new(providers),
         stores: Some(Arc::new(stores)),
     };
     spawn(build_router(state)).await

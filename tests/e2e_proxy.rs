@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use llm_gateway::app::build_router;
-use llm_gateway::config::{AuthMode, Config};
-use llm_gateway::state::AppState;
+use llm_gateway::config::{AuthMode, Config, ProviderConfig};
+use llm_gateway::state::{AppState, ProviderRuntime};
 
 #[derive(Clone)]
 struct FakeState {
@@ -69,10 +69,13 @@ async fn spawn(app: Router) -> SocketAddr {
 fn test_config(upstream_base_url: String) -> Config {
     Config {
         listen_addr: "127.0.0.1:0".to_string(),
-        upstream_base_url,
-        upstream_api_key: "test-upstream-key".to_string(),
-        connect_timeout: Duration::from_secs(5),
-        read_timeout: Duration::from_secs(30),
+        providers: vec![ProviderConfig {
+            name: "test".to_string(),
+            base_url: upstream_base_url,
+            api_key: "test-upstream-key".to_string(),
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(30),
+        }],
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Disabled,
         default_max_tokens: 1024,
@@ -83,15 +86,22 @@ fn test_config(upstream_base_url: String) -> Config {
 
 async fn start_gateway(upstream_base_url: String) -> SocketAddr {
     let config = Arc::new(test_config(upstream_base_url));
-    let client = reqwest::Client::builder()
-        .connect_timeout(config.connect_timeout)
-        .read_timeout(config.read_timeout)
-        .build()
-        .unwrap();
+    let mut providers = Vec::new();
+    for p in &config.providers {
+        let client = reqwest::Client::builder()
+            .connect_timeout(p.connect_timeout)
+            .read_timeout(p.read_timeout)
+            .build()
+            .unwrap();
+        providers.push(ProviderRuntime {
+            config: p.clone(),
+            client,
+        });
+    }
 
     let state = AppState {
         config,
-        client,
+        providers: Arc::new(providers),
         stores: None,
     };
 

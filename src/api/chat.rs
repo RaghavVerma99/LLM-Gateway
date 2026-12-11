@@ -74,7 +74,7 @@ pub async fn chat_completions(
                     Some(user.key_id),
                     &request_id,
                     &model,
-                    "openai",
+                    &state.primary_provider().config.name,
                     prompt_tokens_estimate,
                     reserved_micro,
                 )
@@ -88,7 +88,8 @@ pub async fn chat_completions(
 
     let payload = provider::prepare_payload(&input, state.config.default_max_tokens, stream);
 
-    let upstream = match provider::openai::send(&state.client, &state.config, &payload).await {
+    let primary = state.primary_provider();
+    let upstream = match provider::openai::send(&primary.client, &primary.config, &payload).await {
         Ok(response) => response,
         Err(err) => {
             guard.release("upstream_unreachable").await;

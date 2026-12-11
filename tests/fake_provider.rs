@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use llm_gateway::app::build_router;
-use llm_gateway::config::{AuthMode, Config};
+use llm_gateway::config::{AuthMode, Config, ProviderConfig};
 use llm_gateway::fake::{router, FakeProviderState};
-use llm_gateway::state::AppState;
+use llm_gateway::state::{AppState, ProviderRuntime};
 
 async fn spawn(app: Router) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -28,24 +28,34 @@ async fn start_fake() -> SocketAddr {
 async fn start_gateway(upstream_base_url: String) -> SocketAddr {
     let config = Config {
         listen_addr: "127.0.0.1:0".to_string(),
-        upstream_base_url,
-        upstream_api_key: "test-upstream-key".to_string(),
-        connect_timeout: Duration::from_secs(5),
-        read_timeout: Duration::from_secs(30),
+        providers: vec![ProviderConfig {
+            name: "test".to_string(),
+            base_url: upstream_base_url,
+            api_key: "test-upstream-key".to_string(),
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(30),
+        }],
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Disabled,
         default_max_tokens: 1024,
         database_url: None,
         redis_url: None,
     };
-    let client = reqwest::Client::builder()
-        .connect_timeout(config.connect_timeout)
-        .read_timeout(config.read_timeout)
-        .build()
-        .unwrap();
+    let mut providers = Vec::new();
+    for p in &config.providers {
+        let client = reqwest::Client::builder()
+            .connect_timeout(p.connect_timeout)
+            .read_timeout(p.read_timeout)
+            .build()
+            .unwrap();
+        providers.push(ProviderRuntime {
+            config: p.clone(),
+            client,
+        });
+    }
     let state = AppState {
         config: Arc::new(config),
-        client,
+        providers: Arc::new(providers),
         stores: None,
     };
     spawn(build_router(state)).await
