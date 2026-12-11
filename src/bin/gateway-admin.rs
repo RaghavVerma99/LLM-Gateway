@@ -34,6 +34,17 @@ enum Command {
     ListKeys { user_id: Uuid },
     /// Revoke an API key.
     RevokeKey { key_id: Uuid },
+    /// List unconfirmed ledger rows that may need operator review.
+    ListUnconfirmed {
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+    /// Mark an unconfirmed ledger row as reconciled after manual review.
+    ResolveUnconfirmed {
+        ledger_id: Uuid,
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -139,6 +150,53 @@ async fn main() -> anyhow::Result<()> {
             .execute(&pool)
             .await?;
             println!("revoked={} key_id={key_id}", result.rows_affected());
+        }
+
+        Command::ListUnconfirmed { limit } => {
+            let rows = sqlx::query(
+                r#"
+                SELECT id, request_id, user_id, model, provider, reserved_micro, actual_micro, created_at
+                FROM usage_ledger
+                WHERE status = 'unconfirmed'
+                ORDER BY created_at DESC
+                LIMIT $1
+                "#,
+            )
+            .bind(limit)
+            .fetch_all(&pool)
+            .await?;
+
+            for row in rows {
+                let id: Uuid = row.get("id");
+                let request_id: String = row.get("request_id");
+                let user_id: Uuid = row.get("user_id");
+                let model: String = row.get("model");
+                let provider: String = row.get("provider");
+                let reserved_micro: i64 = row.get("reserved_micro");
+                let actual_micro: Option<i64> = row.get("actual_micro");
+                let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+                println!(
+                    "ledger_id={id} request_id={request_id} user_id={user_id} model={model} provider={provider} reserved_micro={reserved_micro} actual_micro={} created_at={}",
+                    actual_micro.map(|v| v.to_string()).unwrap_or_else(|| "-".into()),
+                    created_at.to_rfc3339()
+                );
+            }
+        }
+
+        Command::ResolveUnconfirmed { ledger_id, note } => {
+            let note = note.unwrap_or_else(|| "manually reconciled".to_string());
+            let result = sqlx::query(
+                r#"
+                UPDATE usage_ledger
+                SET status = 'reconciled', error = COALESCE(error, $2), settled_at = COALESCE(settled_at, now())
+                WHERE id = $1 AND status = 'unconfirmed'
+                "#,
+            )
+            .bind(ledger_id)
+            .bind(note)
+            .execute(&pool)
+            .await?;
+            println!("reconciled={} ledger_id={ledger_id}", result.rows_affected());
         }
     }
 
