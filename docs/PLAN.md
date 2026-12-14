@@ -43,7 +43,9 @@ The demo should make that visible: run requests through a fake provider, flip fa
 - Price table is hardcoded.
 - Cache is exact-match, non-streaming only, Redis TTL-based; no invalidation API.
 - Dashboard is minimal (aggregates only; no latency histograms/charts).
-- Ops endpoints need stronger auth/RBAC for production.
+- Ops endpoints are protected only by optional shared `ADMIN_TOKEN` (no RBAC/multi-user ops auth).
+- Streaming usage scanner is best-effort (64KB tail, UTF-8/line assumptions); missing usage becomes `unconfirmed`.
+- No distributed reservation reaper coordination; reaper is periodic and conservative (marks stale reserved as unconfirmed).
 
 ## Phase 4 — Reliability & Cost-Safe Routing (core implemented)
 

@@ -1,6 +1,6 @@
 # LLM Gateway
 
-**One API in, one API out.** A Rust gateway that sits between applications and model providers and handles API keys, rate limits, budgets, failures and (soon) caching — so every application talks to a single controlled entry point.
+**One API in, one API out.** A Rust gateway that sits between applications and model providers and handles API keys, rate limits, budgets, failures and caching — so every application talks to a single controlled entry point.
 
 **Status:** Phases 1–5 core implemented (Phase 4/5 hardening pass 2026-12-12) · ops/product polish ongoing. See [`docs/PLAN.md`](docs/PLAN.md) for the audited status, vision, and remaining scope.
 
@@ -80,7 +80,7 @@ Provider gateways are a crowded space, and failover, budgets and caching are tab
 | Observability | tracing, tracing-subscriber, tower-http `TraceLayer` |
 | API types | serde / serde_json |
 | IDs / crypto | uuid, sha2, rand |
-| Dashboard (Phase 5) | React + Vite + TypeScript |
+| Dashboard (Phase 5) | Minimal HTML/JS served by the gateway |
 | Local infrastructure | Docker + docker-compose (PostgreSQL, Redis) |
 
 **Why Rust:** no garbage collector means steadier latency with many open streams, ownership and types prevent data races in safe code, and the result is a small single binary that is cheap to deploy. Raw speed is not the pitch — model replies take seconds anyway.
@@ -97,8 +97,8 @@ Provider gateways are a crowded space, and failover, budgets and caching are tab
 | D4 | **Redis** for rate limiting and cache | Atomic counters with a single round-trip; cache arrives in Phase 4. |
 | D5 | **OpenAI-compatible API surface** | Clients point existing SDKs at the gateway; auth via `Authorization: Bearer` or `x-api-key`. |
 | D6 | **Reserve → settle** budget strategy | Worst-case cost is held before the call and reconciled with actual usage, with an `unconfirmed` state when usage never arrives. |
-| D7 | **Ordered provider chain** (A → B) | Planned for Phase 4: per-provider timeout/retry/fallback; no retry after partial output; circuit breaker later. |
-| D8 | **React dashboard**; Docker deployment | Phase 5 scope (not built yet). |
+| D7 | **Ordered provider chain** (A → B) | Per-provider timeout/retry/fallback; no retry after partial output; simple in-memory circuit breaker cooldown. |
+| D8 | **Minimal dashboard/demo**; Docker deployment | Phase 5 core implemented. |
 | D9 | **Money as integer micro-USD** (`i64`) | Per-token costs are far below a cent; integers avoid float drift. Prices are µ$/1M tokens. |
 | D10 | **Fixed-window per-key RPM** in Redis | `INCR` + `EXPIRE` in one Lua script: atomic, one round-trip, easy to reason about. |
 | D11 | **Hashed client keys** | Keys look like `sk-gw-<40 alphanumeric>`; only the SHA-256 hash plus a display prefix are stored. |
@@ -174,8 +174,9 @@ The ledger is the core of the project:
 
 1. **Reserve** — an atomic `UPDATE budgets ... WHERE reserved + spent + estimate <= limit` holds the worst-case cost (prompt tokens + `max_tokens`). Concurrent requests serialize on the budget row, so they cannot overspend.
 2. **Settle** — after the call, provider-reported `usage` replaces the reservation and moves into `spent_micro`.
-3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream, timeout, crash, retry), the reservation is charged and the row is marked `unconfirmed`. Money is never silently freed.
-4. **Release** — if the upstream fails before consuming the request, the reservation is returned and the row is marked `released`.
+3. **Unconfirmed** — if usage never arrives (client disconnect mid-stream, timeout, upstream body read failure, or missing usage), the reservation is charged and the row is marked `unconfirmed`. Money is never silently freed.
+4. **Release** — if the upstream fails before consuming the request (no successful response body committed), the reservation is returned and the row is marked `released`.
+5. **Reap stale reserved** — if the process crashes mid-request, startup/admin reaper can mark stale `reserved` rows as `unconfirmed` (charged) so budget is not permanently locked.
 
 Prices live in `src/budget/pricing.rs` as **micro-USD per 1M tokens**. Unknown models are rejected before any reservation is made.
 
@@ -221,7 +222,7 @@ curl -X POST http://127.0.0.1:9999/__admin/reset   -H 'content-type: application
 | `402` | Insufficient remaining budget (`budget_exceeded`) |
 | `429` | Per-minute rate limit exceeded (includes `Retry-After`) |
 | `400` | Invalid request or unpriced/unknown model |
-| `502` | Upstream provider unreachable or errored |
+| `502` | Upstream provider unreachable (no usable response) |
 
 ---
 
@@ -264,15 +265,15 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 
 ## 11. Known Limitations
 
-- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429); circuit breaker is a simple in-memory consecutive-failure cooldown (no distributed state).
+- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429). Final upstream 4xx/5xx responses may be passed through with their original status; circuit breaker is a simple in-memory consecutive-failure cooldown (no distributed state).
 - Cache is non-streaming only, exact-match, user-scoped, Redis TTL-based; no invalidation API.
 - Rate limits are fixed-window RPM per key only; spend is bounded by the budget ledger.
 - Budgets are lifetime caps; monthly periods are deferred.
 - Prompt tokens are estimated from payload bytes (`bytes/4 + 16`); settlement uses provider-reported usage.
 - The price table is hardcoded in `src/budget/pricing.rs` — unknown models are rejected before reservation.
-- Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed).
+- Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed). Process crashes can leave rows `reserved` until the stale-reservation reaper/admin command reconciles them.
 - `AUTH_MODE=off` disables auth/rate-limit/budget enforcement and is intended for local demos and tests only.
-- `/stats` is protected only by optional `ADMIN_TOKEN` (if unset, it is open for local/dev use).
+- `/stats` and `/metrics` require `ADMIN_TOKEN` when it is configured (when unset, they are open for local/dev use). `/dashboard` and `/demo` are public pages.
 - Dashboard is minimal (DB aggregates + metrics endpoint), not a full observability stack.
 
 ---
