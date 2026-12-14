@@ -26,9 +26,10 @@ pub async fn demo_page() -> Html<&'static str> {
   <div class="row">
     <div class="card">
       <h3>Config</h3>
-      <label>Gateway URL <input id="gateway" value="http://127.0.0.1:8080" /></label>
+      <label>Gateway URL <input id="gateway" value="" /></label>
       <label>Fake provider admin URL <input id="fake" value="http://127.0.0.1:9999" /></label>
       <label>Gateway API key (optional) <input id="key" placeholder="sk-gw-..." /></label>
+      <label>Fake admin token (optional) <input id="fakeToken" placeholder="x-admin-token" /></label>
       <label>Model <input id="model" value="fake-model" /></label>
     </div>
     <div class="card">
@@ -55,17 +56,25 @@ pub async fn demo_page() -> Html<&'static str> {
   </div>
 
 <script>
+function fakeHeaders() {
+  const h = {'content-type':'application/json'};
+  const t = document.getElementById('fakeToken').value.trim();
+  if (t) h['x-admin-token'] = t;
+  return h;
+}
 async function setMode() {
   const fake = document.getElementById('fake').value.replace(/\/$/, '');
   const mode = document.getElementById('mode').value;
-  const r = await fetch(fake + '/__admin/failure', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({mode})});
+  const r = await fetch(fake + '/__admin/failure', {method:'POST', headers: fakeHeaders(), body: JSON.stringify({mode})});
   document.getElementById('adminOut').textContent = await r.text();
 }
 async function resetMode() {
   const fake = document.getElementById('fake').value.replace(/\/$/, '');
-  const r = await fetch(fake + '/__admin/reset', {method:'POST'});
+  const h = fakeHeaders(); delete h['content-type'];
+  const r = await fetch(fake + '/__admin/reset', {method:'POST', headers: h});
   document.getElementById('adminOut').textContent = await r.text();
 }
+document.getElementById('gateway').value = window.location.origin;
 async function sendReq() {
   const gw = document.getElementById('gateway').value.replace(/\/$/, '');
   const key = document.getElementById('key').value.trim();

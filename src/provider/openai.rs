@@ -15,10 +15,12 @@ pub async fn send(
         provider.base_url.trim_end_matches('/')
     );
 
+    // Do NOT use reqwest::RequestBuilder::timeout() here: that is a total request
+    // deadline (including body streaming). The client is configured with connect/read
+    // timeouts so long SSE streams remain healthy as long as chunks keep arriving.
     client
         .post(&url)
         .bearer_auth(&provider.api_key)
-        .timeout(provider.read_timeout)
         .json(payload)
         .send()
         .await

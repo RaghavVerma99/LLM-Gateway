@@ -45,15 +45,20 @@ pub async fn chat_completions(
     let price =
         pricing::price_for(&model).ok_or_else(|| AppError::ModelNotSupported(model.clone()))?;
 
-    let max_tokens = input
-        .get("max_tokens")
+    let max_tokens = requested_max_tokens(&input, state.config.default_max_tokens);
+    let n = input
+        .get("n")
         .and_then(Value::as_i64)
-        .unwrap_or(state.config.default_max_tokens)
-        .max(1);
+        .filter(|v| *v > 0)
+        .unwrap_or(1);
 
     let payload_bytes = serde_json::to_vec(&input).map(|v| v.len()).unwrap_or(0);
     let prompt_tokens_estimate = pricing::estimate_prompt_tokens(payload_bytes);
-    let reserved_micro = pricing::estimate_reserve_micro(prompt_tokens_estimate, max_tokens, price);
+    let reserved_micro = pricing::estimate_reserve_micro(
+        prompt_tokens_estimate,
+        max_tokens.saturating_mul(n),
+        price,
+    );
 
     let request_id = Uuid::new_v4().to_string();
     let ledger = state
@@ -63,8 +68,24 @@ pub async fn chat_completions(
 
     let payload = provider::prepare_payload(&input, state.config.default_max_tokens, stream);
 
+    // Rate limit first (applies to cache hits too).
+    if user.authenticated() {
+        let stores = state
+            .stores
+            .as_ref()
+            .ok_or_else(|| AppError::Internal("storage is not configured".to_string()))?;
+        let mut redis = stores.redis.clone();
+        limits::check_rpm(&mut redis, user.key_id, user.rpm_limit, 60).await?;
+    }
+
     // Non-streaming cache: return cached response without reserving budget or calling upstream.
-    let cache_key = if state.config.cache_enabled && !stream && user.authenticated() {
+    // Cache is only used for authenticated users and when the client does not explicitly ask
+    // to bypass it.
+    let cache_key = if state.config.cache_enabled
+        && !stream
+        && user.authenticated()
+        && !cache_bypass_requested(&input)
+    {
         Some(crate::cache::key_for(user.user_id, &model, &payload))
     } else {
         None
@@ -72,29 +93,35 @@ pub async fn chat_completions(
     if let (Some(cache_key), Some(stores), Some(ledger_ref)) = (&cache_key, &state.stores, &ledger)
     {
         let mut redis = stores.redis.clone();
-        if let Some(hit) = crate::cache::get(&mut redis, cache_key).await? {
-            ledger_ref
-                .record_cache_hit(user.user_id, Some(user.key_id), &request_id, &model)
-                .await?;
-            crate::metrics::Metrics::inc(&state.metrics.cache_hits);
-            tracing::info!(request_id = %request_id, model = %model, "cache hit");
-            return Ok(byte_response(
-                StatusCode::OK,
-                &hit.content_type,
-                hit.body.into(),
-            ));
+        match crate::cache::get(&mut redis, cache_key).await {
+            Ok(Some(hit)) => {
+                if let Err(err) = ledger_ref
+                    .record_cache_hit(user.user_id, Some(user.key_id), &request_id, &model)
+                    .await
+                {
+                    tracing::warn!(error = %err, "failed to record cache hit");
+                }
+                crate::metrics::Metrics::inc(&state.metrics.cache_hits);
+                tracing::info!(request_id = %request_id, model = %model, "cache hit");
+                return Ok(byte_response(
+                    StatusCode::OK,
+                    &hit.content_type,
+                    hit.body.into(),
+                ));
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "cache lookup failed; continuing without cache");
+            }
         }
     }
 
-    // Rate limit, then reserve budget before touching the provider.
+    // Reserve budget before touching the provider.
     let reservation = if user.authenticated() {
-        let stores = state
+        let _stores = state
             .stores
             .as_ref()
             .ok_or_else(|| AppError::Internal("storage is not configured".to_string()))?;
-
-        let mut redis = stores.redis.clone();
-        limits::check_rpm(&mut redis, user.key_id, user.rpm_limit, 60).await?;
 
         let ledger = ledger
             .as_ref()
@@ -131,9 +158,7 @@ pub async fn chat_completions(
             match provider::openai::send(&runtime.client, &runtime.config, &payload).await {
                 Ok(response) => {
                     let status = response.status();
-                    let retryable_status = status.as_u16() == 408
-                        || status.as_u16() == 429
-                        || status.is_server_error();
+                    let retryable_status = is_retryable_status(status.as_u16());
                     let has_next_provider = provider_index + 1 < state.providers.len();
                     if retryable_status && (attempt < max_attempts || has_next_provider) {
                         state.circuit.record_failure(&runtime.config.name).await;
@@ -160,7 +185,14 @@ pub async fn chat_completions(
                         }
                         continue 'providers;
                     }
-                    state.circuit.record_success(&runtime.config.name).await;
+                    if status.is_success() {
+                        state.circuit.record_success(&runtime.config.name).await;
+                    } else {
+                        // Non-retryable upstream error (or final retryable error with no fallback):
+                        // count as failure for circuit/metrics but pass through the status.
+                        state.circuit.record_failure(&runtime.config.name).await;
+                        crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                    }
                     selected = Some((runtime.config.name.clone(), response));
                     break 'providers;
                 }
@@ -191,7 +223,9 @@ pub async fn chat_completions(
     let (provider_name, upstream) = match selected {
         Some(v) => v,
         None => {
-            guard.release("upstream_unavailable").await;
+            if let Err(err) = guard.release("upstream_unavailable").await {
+                tracing::error!(error = %err, "failed to release reservation after upstream failure");
+            }
             return Err(
                 last_err.unwrap_or_else(|| AppError::Upstream("no provider available".into()))
             );
@@ -216,7 +250,9 @@ pub async fn chat_completions(
 
     if !status.is_success() {
         let bytes = upstream.bytes().await.unwrap_or_default();
-        guard.release("upstream_error").await;
+        if let Err(err) = guard.release("upstream_error").await {
+            tracing::error!(error = %err, "failed to release reservation after upstream error response");
+        }
         return Ok(byte_response(status, &content_type, bytes));
     }
 
@@ -228,7 +264,10 @@ pub async fn chat_completions(
     let bytes = match upstream.bytes().await {
         Ok(bytes) => bytes,
         Err(err) => {
-            guard.release("upstream_body_error").await;
+            // Body read failed after a successful status; provider may have consumed tokens.
+            if let Err(release_err) = guard.unconfirmed().await {
+                tracing::error!(error = %release_err, "failed to mark reservation unconfirmed after body read error");
+            }
             return Err(AppError::Upstream(err.to_string()));
         }
     };
@@ -236,13 +275,23 @@ pub async fn chat_completions(
     let settled = match usage_from_json(&bytes) {
         Some((prompt_tokens, completion_tokens)) => {
             let actual = pricing::actual_cost_micro(prompt_tokens, completion_tokens, price);
-            guard.settle(actual, prompt_tokens, completion_tokens).await;
-            true
+            match guard.settle(actual, prompt_tokens, completion_tokens).await {
+                Ok(_) => true,
+                Err(err) => {
+                    tracing::error!(error = %err, "failed to settle reservation; not caching response");
+                    false
+                }
+            }
         }
         None => {
             // Provider did not report usage: charge the reservation and flag it.
-            guard.unconfirmed().await;
-            false
+            match guard.unconfirmed().await {
+                Ok(_) => false,
+                Err(err) => {
+                    tracing::error!(error = %err, "failed to mark missing-usage response unconfirmed");
+                    false
+                }
+            }
         }
     };
 
@@ -266,6 +315,29 @@ pub async fn chat_completions(
     Ok(byte_response(status, &content_type, bytes))
 }
 
+fn requested_max_tokens(input: &Value, default_max_tokens: i64) -> i64 {
+    input
+        .get("max_completion_tokens")
+        .and_then(Value::as_i64)
+        .or_else(|| input.get("max_tokens").and_then(Value::as_i64))
+        .unwrap_or(default_max_tokens)
+        .max(1)
+}
+
+fn cache_bypass_requested(input: &Value) -> bool {
+    // Respect an explicit client-side "no cache" hint in payload metadata.
+    // (HTTP Cache-Control is not available here; callers can set metadata.no_cache=true.)
+    input
+        .get("metadata")
+        .and_then(|m| m.get("no_cache"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    status == 408 || status == 429 || (500..=599).contains(&status)
+}
+
 fn byte_response(status: StatusCode, content_type: &str, bytes: Bytes) -> Response {
     let mut headers = HeaderMap::new();
     if let Ok(value) = HeaderValue::from_str(content_type) {
@@ -287,8 +359,11 @@ fn stream_response(status: StatusCode, content_type: &str, body: Body) -> Respon
 fn truncate_for_log(body: &str) -> String {
     const MAX: usize = 300;
     if body.len() <= MAX {
-        body.to_string()
-    } else {
-        format!("{}...", &body[..MAX])
+        return body.to_string();
     }
+    let mut end = MAX;
+    while end > 0 && !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &body[..end])
 }

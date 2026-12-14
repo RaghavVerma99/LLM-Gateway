@@ -4,6 +4,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use llm_gateway::app::build_router;
+use llm_gateway::budget::ledger::Ledger;
 use llm_gateway::circuit::CircuitBreaker;
 use llm_gateway::config::Config;
 use llm_gateway::metrics::Metrics;
@@ -52,6 +53,8 @@ async fn main() -> anyhow::Result<()> {
         stores: stores.map(Arc::new),
     };
 
+    spawn_stale_reservation_reaper(state.clone());
+
     let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(&config.listen_addr).await?;
@@ -67,6 +70,30 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+fn spawn_stale_reservation_reaper(state: AppState) {
+    let Some(stores) = state.stores.clone() else {
+        return;
+    };
+    let interval = state.config.stale_reservation_reaper_interval;
+    let max_age = state.config.stale_reservation_max_age;
+    if interval.as_secs() == 0 || max_age.as_secs() == 0 {
+        return;
+    }
+
+    tokio::spawn(async move {
+        let ledger = Ledger::new(stores.pg.clone());
+        let mut ticker = tokio::time::interval(interval);
+        loop {
+            ticker.tick().await;
+            match ledger.reap_stale_reserved(max_age.as_secs() as i64).await {
+                Ok(0) => {}
+                Ok(n) => tracing::warn!(reaped = n, "reaped stale reserved reservations"),
+                Err(err) => tracing::error!(error = %err, "stale reservation reaper failed"),
+            }
+        }
+    });
 }
 
 async fn shutdown_signal() {

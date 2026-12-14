@@ -45,6 +45,8 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
         retry_max_attempts: 2,
         circuit_breaker_failure_threshold: 0,
         circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
+        stale_reservation_max_age: std::time::Duration::from_secs(300),
         admin_token: None,
         database_url: None,
         redis_url: None,

@@ -114,9 +114,15 @@ where
                     match scanner.usage() {
                         Some((prompt, completion)) => {
                             let actual = pricing::actual_cost_micro(prompt, completion, price);
-                            guard.settle(actual, prompt, completion).await;
+                            if let Err(err) = guard.settle(actual, prompt, completion).await {
+                                tracing::error!(error = %err, "failed to settle streamed request");
+                            }
                         }
-                        None => guard.unconfirmed().await,
+                        None => {
+                            if let Err(err) = guard.unconfirmed().await {
+                                tracing::error!(error = %err, "failed to mark streamed request unconfirmed");
+                            }
+                        }
                     }
 
                     None

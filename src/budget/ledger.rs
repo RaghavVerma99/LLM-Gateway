@@ -89,16 +89,17 @@ impl Ledger {
     }
 
     /// Convert a reservation into actual spend once usage is known.
+    /// Idempotent: if the ledger row is no longer `reserved`, no budget changes are applied.
     pub async fn settle(
         &self,
         reservation: &Reservation,
         actual_micro: i64,
         prompt_tokens: i64,
         completion_tokens: i64,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
 
-        sqlx::query(
+        let updated = sqlx::query(
             r#"
             UPDATE usage_ledger
             SET status = 'settled',
@@ -116,6 +117,11 @@ impl Ledger {
         .execute(&mut *tx)
         .await?;
 
+        if updated.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
         sqlx::query(
             r#"
             UPDATE budgets
@@ -132,15 +138,16 @@ impl Ledger {
         .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     /// The provider never reported usage (client disconnect, timeout, crash).
     /// Charge the reserved amount and flag it — never silently free it.
-    pub async fn unconfirmed(&self, reservation: &Reservation) -> Result<(), AppError> {
+    /// Idempotent: only applies when the row is still `reserved`.
+    pub async fn unconfirmed(&self, reservation: &Reservation) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
 
-        sqlx::query(
+        let updated = sqlx::query(
             r#"
             UPDATE usage_ledger
             SET status = 'unconfirmed',
@@ -152,6 +159,11 @@ impl Ledger {
         .bind(reservation.ledger_id)
         .execute(&mut *tx)
         .await?;
+
+        if updated.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
 
         sqlx::query(
             r#"
@@ -168,14 +180,15 @@ impl Ledger {
         .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     /// Request failed before the provider consumed anything; give it back.
-    pub async fn release(&self, reservation: &Reservation, reason: &str) -> Result<(), AppError> {
+    /// Idempotent: only applies when the row is still `reserved`.
+    pub async fn release(&self, reservation: &Reservation, reason: &str) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
 
-        sqlx::query(
+        let updated = sqlx::query(
             r#"
             UPDATE usage_ledger
             SET status = 'released',
@@ -188,6 +201,11 @@ impl Ledger {
         .bind(reason)
         .execute(&mut *tx)
         .await?;
+
+        if updated.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
 
         sqlx::query(
             r#"
@@ -203,7 +221,7 @@ impl Ledger {
         .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     /// Record which provider actually handled the request.
@@ -212,7 +230,7 @@ impl Ledger {
         reservation: &Reservation,
         provider: &str,
     ) -> Result<(), AppError> {
-        sqlx::query("UPDATE usage_ledger SET provider = $2 WHERE id = $1")
+        sqlx::query("UPDATE usage_ledger SET provider = $2 WHERE id = $1 AND status = 'reserved'")
             .bind(reservation.ledger_id)
             .bind(provider)
             .execute(&self.pool)
@@ -244,5 +262,50 @@ impl Ledger {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Reap stale reserved rows (e.g. process crash before finalization).
+    /// Marks them unconfirmed and charges the reservation. Only rows older than `older_than_secs`
+    /// are affected to avoid racing active in-flight requests.
+    pub async fn reap_stale_reserved(&self, older_than_secs: i64) -> Result<u64, AppError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT id, user_id, reserved_micro
+            FROM usage_ledger
+            WHERE status = 'reserved'
+              AND created_at < now() - make_interval(secs => $1)
+            ORDER BY created_at ASC
+            LIMIT 500
+            "#,
+        )
+        .bind(older_than_secs)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut count = 0_u64;
+        for row in rows {
+            use sqlx::Row;
+            let reservation = Reservation {
+                ledger_id: row.get("id"),
+                user_id: row.get("user_id"),
+                reserved_micro: row.get("reserved_micro"),
+            };
+            match self.unconfirmed(&reservation).await {
+                Ok(true) => {
+                    count += 1;
+                    tracing::warn!(
+                        ledger_id = %reservation.ledger_id,
+                        user_id = %reservation.user_id,
+                        reserved_micro = reservation.reserved_micro,
+                        "reaped stale reserved ledger row as unconfirmed"
+                    );
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::error!(error = %err, ledger_id = %reservation.ledger_id, "failed to reap stale reservation");
+                }
+            }
+        }
+        Ok(count)
     }
 }

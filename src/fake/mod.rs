@@ -56,10 +56,40 @@ pub async fn health() -> &'static str {
     "ok"
 }
 
+fn check_admin(headers: &HeaderMap) -> Result<(), Response> {
+    let Ok(expected) = std::env::var("FAKE_ADMIN_TOKEN") else {
+        return Ok(());
+    };
+    if expected.trim().is_empty() {
+        return Ok(());
+    }
+    let provided = headers
+        .get("x-admin-token")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| {
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+        });
+    if provided == Some(expected.as_str()) {
+        return Ok(());
+    }
+    Err((
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({"error":"unauthorized"})),
+    )
+        .into_response())
+}
+
 pub async fn set_failure(
     State(state): State<FakeProviderState>,
+    headers: HeaderMap,
     Json(req): Json<AdminRequest>,
 ) -> Response {
+    if let Err(resp) = check_admin(&headers) {
+        return resp;
+    }
     let failure = fake_failure_from(&req.mode);
     state.set(failure.clone());
     (
@@ -69,7 +99,10 @@ pub async fn set_failure(
         .into_response()
 }
 
-pub async fn reset(State(state): State<FakeProviderState>) -> Response {
+pub async fn reset(State(state): State<FakeProviderState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = check_admin(&headers) {
+        return resp;
+    }
     state.set(FakeFailure::reset());
     (
         StatusCode::OK,
@@ -185,6 +218,12 @@ fn admin_mode_key(mode: &FakeFailure) -> &'static str {
 }
 
 pub fn router(state: FakeProviderState) -> Router {
+    use tower_http::cors::{Any, CorsLayer};
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
     Router::new()
         .route("/healthz", axum::routing::get(health))
         .route(
@@ -194,4 +233,5 @@ pub fn router(state: FakeProviderState) -> Router {
         .route("/__admin/failure", axum::routing::post(set_failure))
         .route("/__admin/reset", axum::routing::post(reset))
         .with_state(state)
+        .layer(cors)
 }

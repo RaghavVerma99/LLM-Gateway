@@ -40,10 +40,25 @@ enum Command {
         limit: i64,
     },
     /// Mark an unconfirmed ledger row as reconciled after manual review.
+    /// If --actual-micro is provided, adjusts the user's spent budget by (actual - reserved).
     ResolveUnconfirmed {
         ledger_id: Uuid,
         #[arg(long)]
         note: Option<String>,
+        /// Actual cost in micro-USD if known. Adjusts budget delta against the reserved charge.
+        #[arg(long)]
+        actual_micro: Option<i64>,
+    },
+    /// List stale reserved rows (possibly orphaned by a crash).
+    ListReserved {
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
+    /// Reap stale reserved rows as unconfirmed (charges reservation). Use after crash/restart.
+    ReapReserved {
+        /// Only reap rows older than this many seconds.
+        #[arg(long, default_value_t = 300)]
+        older_than_secs: i64,
     },
 }
 
@@ -177,29 +192,167 @@ async fn main() -> anyhow::Result<()> {
                 let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
                 println!(
                     "ledger_id={id} request_id={request_id} user_id={user_id} model={model} provider={provider} reserved_micro={reserved_micro} actual_micro={} created_at={}",
-                    actual_micro.map(|v| v.to_string()).unwrap_or_else(|| "-".into()),
+                    actual_micro
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".into()),
                     created_at.to_rfc3339()
                 );
             }
         }
 
-        Command::ResolveUnconfirmed { ledger_id, note } => {
+        Command::ResolveUnconfirmed {
+            ledger_id,
+            note,
+            actual_micro,
+        } => {
             let note = note.unwrap_or_else(|| "manually reconciled".to_string());
-            let result = sqlx::query(
+            let mut tx = pool.begin().await?;
+            let row = sqlx::query(
+                r#"
+                SELECT user_id, reserved_micro, actual_micro
+                FROM usage_ledger
+                WHERE id = $1 AND status = 'unconfirmed'
+                FOR UPDATE
+                "#,
+            )
+            .bind(ledger_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            let Some(row) = row else {
+                println!("reconciled=0 ledger_id={ledger_id} (not found or not unconfirmed)");
+                return Ok(());
+            };
+
+            let user_id: Uuid = row.get("user_id");
+            let reserved_micro: i64 = row.get("reserved_micro");
+            let current_actual: Option<i64> = row.get("actual_micro");
+            let charged_micro = current_actual.unwrap_or(reserved_micro);
+            let final_actual = actual_micro.unwrap_or(charged_micro);
+            let delta = final_actual - charged_micro;
+
+            sqlx::query(
                 r#"
                 UPDATE usage_ledger
-                SET status = 'reconciled', error = COALESCE(error, $2), settled_at = COALESCE(settled_at, now())
+                SET status = 'reconciled',
+                    actual_micro = $2,
+                    error = COALESCE(error, $3),
+                    settled_at = COALESCE(settled_at, now())
                 WHERE id = $1 AND status = 'unconfirmed'
                 "#,
             )
             .bind(ledger_id)
-            .bind(note)
-            .execute(&pool)
+            .bind(final_actual)
+            .bind(&note)
+            .execute(&mut *tx)
             .await?;
+
+            if delta != 0 {
+                sqlx::query(
+                    r#"
+                    UPDATE budgets
+                    SET spent_micro = GREATEST(spent_micro + $2, 0),
+                        updated_at = now()
+                    WHERE user_id = $1
+                    "#,
+                )
+                .bind(user_id)
+                .bind(delta)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            tx.commit().await?;
             println!(
-                "reconciled={} ledger_id={ledger_id}",
-                result.rows_affected()
+                "reconciled=1 ledger_id={ledger_id} actual_micro={final_actual} budget_delta_micro={delta}"
             );
+        }
+
+        Command::ListReserved { limit } => {
+            let rows = sqlx::query(
+                r#"
+                SELECT id, request_id, user_id, model, provider, reserved_micro, created_at
+                FROM usage_ledger
+                WHERE status = 'reserved'
+                ORDER BY created_at DESC
+                LIMIT $1
+                "#,
+            )
+            .bind(limit)
+            .fetch_all(&pool)
+            .await?;
+
+            for row in rows {
+                let id: Uuid = row.get("id");
+                let request_id: String = row.get("request_id");
+                let user_id: Uuid = row.get("user_id");
+                let model: String = row.get("model");
+                let provider: String = row.get("provider");
+                let reserved_micro: i64 = row.get("reserved_micro");
+                let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+                println!(
+                    "ledger_id={id} request_id={request_id} user_id={user_id} model={model} provider={provider} reserved_micro={reserved_micro} created_at={}",
+                    created_at.to_rfc3339()
+                );
+            }
+        }
+
+        Command::ReapReserved { older_than_secs } => {
+            let rows = sqlx::query(
+                r#"
+                SELECT id, user_id, reserved_micro
+                FROM usage_ledger
+                WHERE status = 'reserved'
+                  AND created_at < now() - make_interval(secs => $1)
+                ORDER BY created_at ASC
+                LIMIT 500
+                "#,
+            )
+            .bind(older_than_secs)
+            .fetch_all(&pool)
+            .await?;
+
+            let mut reaped = 0_u64;
+            for row in rows {
+                let ledger_id: Uuid = row.get("id");
+                let user_id: Uuid = row.get("user_id");
+                let reserved_micro: i64 = row.get("reserved_micro");
+                let mut tx = pool.begin().await?;
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE usage_ledger
+                    SET status = 'unconfirmed',
+                        actual_micro = reserved_micro,
+                        error = COALESCE(error, 'reaped_stale_reservation'),
+                        settled_at = now()
+                    WHERE id = $1 AND status = 'reserved'
+                    "#,
+                )
+                .bind(ledger_id)
+                .execute(&mut *tx)
+                .await?;
+                if updated.rows_affected() == 0 {
+                    tx.rollback().await?;
+                    continue;
+                }
+                sqlx::query(
+                    r#"
+                    UPDATE budgets
+                    SET reserved_micro = GREATEST(reserved_micro - $2, 0),
+                        spent_micro = spent_micro + $2,
+                        updated_at = now()
+                    WHERE user_id = $1
+                    "#,
+                )
+                .bind(user_id)
+                .bind(reserved_micro)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                reaped += 1;
+                println!("reaped ledger_id={ledger_id} user_id={user_id} reserved_micro={reserved_micro}");
+            }
+            println!("reaped_total={reaped}");
         }
     }
 

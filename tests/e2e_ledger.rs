@@ -146,6 +146,8 @@ async fn start_gateway_with_timeouts(
         retry_max_attempts: 2,
         circuit_breaker_failure_threshold: 0,
         circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
+        stale_reservation_max_age: std::time::Duration::from_secs(300),
         admin_token: None,
         default_max_tokens: 256,
         database_url: Some("test".into()),

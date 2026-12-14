@@ -25,6 +25,9 @@ pub enum AppError {
     #[error("upstream request failed: {0}")]
     Upstream(String),
 
+    #[error("service unavailable: {0}")]
+    ServiceUnavailable(String),
+
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -89,6 +92,12 @@ impl IntoResponse for AppError {
                     "Upstream provider request failed".to_string(),
                 )
             }
+            AppError::ServiceUnavailable(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                "service_unavailable",
+                msg.clone(),
+            ),
             AppError::Internal(msg) => {
                 tracing::error!(error = %msg, "internal error");
                 (

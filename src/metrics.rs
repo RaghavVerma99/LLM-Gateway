@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use axum::{extract::State, Json};
+use axum::{extract::State, http::HeaderMap, Json};
 use serde::Serialize;
 
+use crate::error::AppError;
 use crate::state::AppState;
+use crate::stats::require_admin;
 
 #[derive(Debug, Default)]
 pub struct Metrics {
@@ -56,6 +58,10 @@ pub struct MetricsSnapshot {
     pub reservations_released: u64,
 }
 
-pub async fn metrics_handler(State(state): State<AppState>) -> Json<MetricsSnapshot> {
-    Json(state.metrics.snapshot())
+pub async fn metrics_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<MetricsSnapshot>, AppError> {
+    require_admin(&state, &headers)?;
+    Ok(Json(state.metrics.snapshot()))
 }

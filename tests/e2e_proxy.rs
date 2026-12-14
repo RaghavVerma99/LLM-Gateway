@@ -86,6 +86,8 @@ fn test_config(upstream_base_url: String) -> Config {
         retry_max_attempts: 2,
         circuit_breaker_failure_threshold: 0,
         circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
+        stale_reservation_max_age: std::time::Duration::from_secs(300),
         admin_token: None,
         database_url: None,
         redis_url: None,
@@ -224,7 +226,7 @@ async fn stats_endpoint_requires_storage() {
         .await
         .unwrap();
     // no DB configured in this test gateway
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 503);
 }
 
 #[tokio::test]

@@ -4,6 +4,7 @@ pub mod pricing;
 use std::sync::Arc;
 
 use crate::budget::ledger::{Ledger, Reservation};
+use crate::error::AppError;
 use crate::metrics::Metrics;
 
 /// Ensures a reservation is always finalized exactly once.
@@ -32,54 +33,58 @@ impl SettlementGuard {
         self
     }
 
-    pub async fn settle(mut self, actual_micro: i64, prompt_tokens: i64, completion_tokens: i64) {
+    pub async fn settle(
+        mut self,
+        actual_micro: i64,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+    ) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            match ledger
+            let applied = ledger
                 .settle(&reservation, actual_micro, prompt_tokens, completion_tokens)
-                .await
-            {
-                Ok(()) => {
-                    if let Some(m) = &self.metrics {
-                        Metrics::inc(&m.reservations_settled);
-                    }
-                    tracing::info!(
-                        actual_micro,
-                        prompt_tokens,
-                        completion_tokens,
-                        "ledger settled"
-                    );
+                .await?;
+            if applied {
+                if let Some(m) = &self.metrics {
+                    Metrics::inc(&m.reservations_settled);
                 }
-                Err(err) => tracing::error!(error = %err, "failed to settle ledger"),
+                tracing::info!(
+                    actual_micro,
+                    prompt_tokens,
+                    completion_tokens,
+                    "ledger settled"
+                );
             }
+            return Ok(applied);
         }
+        Ok(false)
     }
 
-    pub async fn unconfirmed(mut self) {
+    pub async fn unconfirmed(mut self) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            match ledger.unconfirmed(&reservation).await {
-                Ok(()) => {
-                    if let Some(m) = &self.metrics {
-                        Metrics::inc(&m.reservations_unconfirmed);
-                    }
-                    tracing::warn!("ledger marked unconfirmed");
+            let applied = ledger.unconfirmed(&reservation).await?;
+            if applied {
+                if let Some(m) = &self.metrics {
+                    Metrics::inc(&m.reservations_unconfirmed);
                 }
-                Err(err) => tracing::error!(error = %err, "failed to mark ledger unconfirmed"),
+                tracing::warn!("ledger marked unconfirmed");
             }
+            return Ok(applied);
         }
+        Ok(false)
     }
 
-    pub async fn release(mut self, reason: &str) {
+    pub async fn release(mut self, reason: &str) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            match ledger.release(&reservation, reason).await {
-                Ok(()) => {
-                    if let Some(m) = &self.metrics {
-                        Metrics::inc(&m.reservations_released);
-                    }
-                    tracing::info!(reason, "ledger reservation released");
+            let applied = ledger.release(&reservation, reason).await?;
+            if applied {
+                if let Some(m) = &self.metrics {
+                    Metrics::inc(&m.reservations_released);
                 }
-                Err(err) => tracing::error!(error = %err, "failed to release ledger reservation"),
+                tracing::info!(reason, "ledger reservation released");
             }
+            return Ok(applied);
         }
+        Ok(false)
     }
 
     pub async fn set_provider(&self, provider: &str) {
@@ -106,14 +111,15 @@ impl Drop for SettlementGuard {
 
         handle.spawn(async move {
             match ledger.unconfirmed(&reservation).await {
-                Ok(()) => {
+                Ok(true) => {
                     if let Some(m) = &metrics {
                         Metrics::inc(&m.reservations_unconfirmed);
                     }
                     tracing::warn!("dropped reservation marked unconfirmed");
                 }
+                Ok(false) => {}
                 Err(err) => {
-                    tracing::error!(error = %err, "failed to mark dropped ledger reservation unconfirmed");
+                    tracing::error!(error = %err, "failed to mark dropped reservation unconfirmed");
                 }
             }
         });

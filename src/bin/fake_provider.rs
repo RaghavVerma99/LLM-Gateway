@@ -9,7 +9,7 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(9999);
-    let bind_addr = SocketAddr::from(([127, 0, 0, 0], port));
+    let bind_addr = SocketAddr::from(([127, 0, 0, 1], port));
 
     let state = FakeProviderState::new();
     let app = router(state);

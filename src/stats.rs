@@ -41,7 +41,7 @@ pub struct ProviderCount {
     pub actual_micro: i64,
 }
 
-fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+pub fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let Some(expected) = &state.config.admin_token else {
         return Ok(()); // no admin token configured => allow (local/dev)
     };
@@ -72,7 +72,7 @@ pub async fn stats_handler(
     require_admin(&state, &headers)?;
 
     let Some(stores) = &state.stores else {
-        return Err(AppError::BadRequest(
+        return Err(AppError::ServiceUnavailable(
             "stats require DATABASE_URL/REDIS_URL storage to be configured".to_string(),
         ));
     };
