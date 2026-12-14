@@ -34,10 +34,12 @@ pub fn price_for(model: &str) -> Option<ModelPrice> {
     }
 }
 
-/// Conservative prompt-token estimate: ~4 bytes per token plus framing.
-/// Over-estimating is intentional so reservations never come up short.
+/// Conservative prompt-token estimate.
+/// Uses ~3 bytes/token plus framing overhead and a minimum floor.
+/// Over-estimating is intentional so reservations are less likely to come up short.
 pub fn estimate_prompt_tokens(payload_bytes: usize) -> i64 {
-    (payload_bytes / 4).max(1) as i64 + 16
+    let by_bytes = (payload_bytes / 3).max(1) as i64;
+    by_bytes + 64
 }
 
 fn ceil_div(a: i64, b: i64) -> i64 {

@@ -265,10 +265,10 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 
 ## 11. Known Limitations
 
-- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429). Final upstream 4xx/5xx responses may be passed through with their original status; circuit breaker is a simple in-memory consecutive-failure cooldown (no distributed state).
+- Provider fallback/retry is implemented for safe pre-body failures (transport errors / retryable 5xx/408/429). Final upstream 4xx/5xx responses may be passed through with their original status; circuit breaker is a simple in-memory half-open cooldown (no distributed state).
 - Cache is non-streaming only, exact-match, user-scoped, Redis TTL-based; no invalidation API.
 - Rate limits are fixed-window RPM per key only; spend is bounded by the budget ledger.
-- Budgets are lifetime caps; monthly periods are deferred.
+- Budgets are lifetime caps; monthly periods are deferred. Actual settled cost can exceed the reserved estimate (charged as actual, overage is logged/metered).
 - Prompt tokens are estimated from payload bytes (`bytes/4 + 16`); settlement uses provider-reported usage.
 - The price table is hardcoded in `src/budget/pricing.rs` — unknown models are rejected before reservation.
 - Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed). Process crashes can leave rows `reserved` until the stale-reservation reaper/admin command reconciles them.

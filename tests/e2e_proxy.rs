@@ -239,8 +239,9 @@ async fn metrics_endpoint_reports_counters() {
         .unwrap();
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(body["requests_total"], 0);
-    assert!(body.get("cache_hits").is_some());
+    assert_eq!(body["metrics"]["requests_total"], 0);
+    assert!(body["metrics"].get("cache_hits").is_some());
+    assert!(body.get("circuits").is_some());
 }
 
 #[tokio::test]

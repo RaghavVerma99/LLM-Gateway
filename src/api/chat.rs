@@ -22,6 +22,7 @@ use crate::state::AppState;
 pub async fn chat_completions(
     State(state): State<AppState>,
     Extension(user): Extension<UserContext>,
+    headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Response, AppError> {
     let stream = input
@@ -75,16 +76,28 @@ pub async fn chat_completions(
             .as_ref()
             .ok_or_else(|| AppError::Internal("storage is not configured".to_string()))?;
         let mut redis = stores.redis.clone();
-        limits::check_rpm(&mut redis, user.key_id, user.rpm_limit, 60).await?;
+        if let Err(err) = limits::check_rpm(&mut redis, user.key_id, user.rpm_limit, 60).await {
+            if matches!(err, AppError::RateLimited { .. }) {
+                crate::metrics::Metrics::inc(&state.metrics.rate_limited);
+            }
+            return Err(err);
+        }
     }
 
     // Non-streaming cache: return cached response without reserving budget or calling upstream.
     // Cache is only used for authenticated users and when the client does not explicitly ask
     // to bypass it.
+    let cache_control = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let no_cache = cache_control.contains("no-store") || cache_control.contains("no-cache");
+
     let cache_key = if state.config.cache_enabled
         && !stream
         && user.authenticated()
         && !cache_bypass_requested(&input)
+        && !no_cache
     {
         Some(crate::cache::key_for(user.user_id, &model, &payload))
     } else {
@@ -109,8 +122,11 @@ pub async fn chat_completions(
                     hit.body.into(),
                 ));
             }
-            Ok(None) => {}
+            Ok(None) => {
+                crate::metrics::Metrics::inc(&state.metrics.cache_misses);
+            }
             Err(err) => {
+                crate::metrics::Metrics::inc(&state.metrics.cache_errors);
                 tracing::warn!(error = %err, "cache lookup failed; continuing without cache");
             }
         }
@@ -126,19 +142,25 @@ pub async fn chat_completions(
         let ledger = ledger
             .as_ref()
             .expect("ledger exists whenever stores exist");
-        Some(
-            ledger
-                .reserve(
-                    user.user_id,
-                    Some(user.key_id),
-                    &request_id,
-                    &model,
-                    &state.primary_provider().config.name,
-                    prompt_tokens_estimate,
-                    reserved_micro,
-                )
-                .await?,
-        )
+        match ledger
+            .reserve(
+                user.user_id,
+                Some(user.key_id),
+                &request_id,
+                &model,
+                &state.primary_provider().config.name,
+                prompt_tokens_estimate,
+                reserved_micro,
+            )
+            .await
+        {
+            Ok(r) => Some(r),
+            Err(AppError::InsufficientBudget) => {
+                crate::metrics::Metrics::inc(&state.metrics.budget_rejections);
+                return Err(AppError::InsufficientBudget);
+            }
+            Err(e) => return Err(e),
+        }
     } else {
         None
     };
@@ -181,6 +203,10 @@ pub async fn chat_completions(
                             status.as_u16()
                         )));
                         if attempt < max_attempts {
+                            tokio::time::sleep(std::time::Duration::from_millis(
+                                100 * attempt as u64,
+                            ))
+                            .await;
                             continue;
                         }
                         continue 'providers;
@@ -212,6 +238,8 @@ pub async fn chat_completions(
                     );
                     last_err = Some(err);
                     if attempt < max_attempts {
+                        tokio::time::sleep(std::time::Duration::from_millis(100 * attempt as u64))
+                            .await;
                         continue;
                     }
                     continue 'providers;
@@ -257,7 +285,13 @@ pub async fn chat_completions(
     }
 
     if stream {
-        let body = Body::from_stream(proxy_stream(upstream.bytes_stream(), guard, price));
+        let body = Body::from_stream(proxy_stream(
+            upstream.bytes_stream(),
+            guard,
+            price,
+            reserved_micro,
+            Some(state.metrics.clone()),
+        ));
         return Ok(stream_response(status, &content_type, body));
     }
 
@@ -275,6 +309,15 @@ pub async fn chat_completions(
     let settled = match usage_from_json(&bytes) {
         Some((prompt_tokens, completion_tokens)) => {
             let actual = pricing::actual_cost_micro(prompt_tokens, completion_tokens, price);
+            if actual > reserved_micro {
+                crate::metrics::Metrics::inc(&state.metrics.budget_overages);
+                tracing::warn!(
+                    request_id = %request_id,
+                    actual_micro = actual,
+                    reserved_micro = reserved_micro,
+                    "actual cost exceeded reserved estimate"
+                );
+            }
             match guard.settle(actual, prompt_tokens, completion_tokens).await {
                 Ok(_) => true,
                 Err(err) => {

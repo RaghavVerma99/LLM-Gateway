@@ -35,16 +35,16 @@ The demo should make that visible: run requests through a fake provider, flip fa
 
 ### Known gaps (remaining)
 
-- Circuit breaker is simple/in-memory (no distributed health scoring, no half-open state).
+- Circuit breaker is simple/in-memory half-open (no distributed/shared state across instances).
 - Retry policy is configurable by count but not per-provider/per-error policy.
 - Rate limiting is fixed-window RPM only (no token-bucket, no spend-rate limit).
 - Budgets are lifetime caps; monthly periods are deferred.
-- Prompt token estimate is heuristic (`payload_bytes / 4 + 16`); actuals come from provider usage.
+- Prompt token estimate is heuristic/conservative (`payload_bytes / 3 + 64`); actuals come from provider usage and can exceed reservation (overage is logged/metered).
 - Price table is hardcoded.
 - Cache is exact-match, non-streaming only, Redis TTL-based; no invalidation API.
 - Dashboard is minimal (aggregates only; no latency histograms/charts).
 - Ops endpoints are protected only by optional shared `ADMIN_TOKEN` (no RBAC/multi-user ops auth).
-- Streaming usage scanner is best-effort (64KB tail, UTF-8/line assumptions); missing usage becomes `unconfirmed`.
+- Streaming usage scanner is best-effort (256KB tail, tolerant parsing); missing/unparseable usage becomes `unconfirmed`.
 - No distributed reservation reaper coordination; reaper is periodic and conservative (marks stale reserved as unconfirmed).
 
 ## Phase 4 — Reliability & Cost-Safe Routing (core implemented)
