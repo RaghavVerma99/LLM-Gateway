@@ -61,7 +61,12 @@ pub async fn chat_completions(
         price,
     );
 
-    let request_id = Uuid::new_v4().to_string();
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let ledger = state
         .stores
         .as_ref()
@@ -165,7 +170,13 @@ pub async fn chat_completions(
         None
     };
 
-    let guard = SettlementGuard::new(ledger, reservation).with_metrics(state.metrics.clone());
+    if let Some(r) = &reservation {
+        state.active_reservations.lock().await.insert(r.ledger_id);
+    }
+
+    let guard = SettlementGuard::new(ledger, reservation)
+        .with_metrics(state.metrics.clone())
+        .with_active_reservations(state.active_reservations.clone());
 
     let mut last_err: Option<AppError> = None;
     let mut selected: Option<(String, reqwest::Response)> = None;
@@ -215,9 +226,13 @@ pub async fn chat_completions(
                         state.circuit.record_success(&runtime.config.name).await;
                     } else {
                         // Non-retryable upstream error (or final retryable error with no fallback):
-                        // count as failure for circuit/metrics but pass through the status.
-                        state.circuit.record_failure(&runtime.config.name).await;
-                        crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                        // count provider-side failures for circuit/metrics, but do not punish
+                        // provider health for client/request errors (4xx except 408/429).
+                        let provider_failure = is_retryable_status(status.as_u16());
+                        if provider_failure {
+                            state.circuit.record_failure(&runtime.config.name).await;
+                            crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                        }
                     }
                     selected = Some((runtime.config.name.clone(), response));
                     break 'providers;
@@ -299,7 +314,7 @@ pub async fn chat_completions(
         Ok(bytes) => bytes,
         Err(err) => {
             // Body read failed after a successful status; provider may have consumed tokens.
-            if let Err(release_err) = guard.unconfirmed().await {
+            if let Err(release_err) = guard.unconfirmed("body_read_error").await {
                 tracing::error!(error = %release_err, "failed to mark reservation unconfirmed after body read error");
             }
             return Err(AppError::Upstream(err.to_string()));
@@ -328,7 +343,7 @@ pub async fn chat_completions(
         }
         None => {
             // Provider did not report usage: charge the reservation and flag it.
-            match guard.unconfirmed().await {
+            match guard.unconfirmed("missing_usage").await {
                 Ok(_) => false,
                 Err(err) => {
                     tracing::error!(error = %err, "failed to mark missing-usage response unconfirmed");
@@ -369,7 +384,7 @@ fn requested_max_tokens(input: &Value, default_max_tokens: i64) -> i64 {
 
 fn cache_bypass_requested(input: &Value) -> bool {
     // Respect an explicit client-side "no cache" hint in payload metadata.
-    // (HTTP Cache-Control is not available here; callers can set metadata.no_cache=true.)
+    // HTTP Cache-Control no-store/no-cache is also honored by the request handler.
     input
         .get("metadata")
         .and_then(|m| m.get("no_cache"))
