@@ -144,7 +144,11 @@ impl Ledger {
     /// The provider never reported usage (client disconnect, timeout, crash).
     /// Charge the reserved amount and flag it — never silently free it.
     /// Idempotent: only applies when the row is still `reserved`.
-    pub async fn unconfirmed(&self, reservation: &Reservation) -> Result<bool, AppError> {
+    pub async fn unconfirmed(
+        &self,
+        reservation: &Reservation,
+        reason: &str,
+    ) -> Result<bool, AppError> {
         let mut tx = self.pool.begin().await?;
 
         let updated = sqlx::query(
@@ -152,11 +156,13 @@ impl Ledger {
             UPDATE usage_ledger
             SET status = 'unconfirmed',
                 actual_micro = reserved_micro,
+                error = COALESCE(error, $2),
                 settled_at = now()
             WHERE id = $1 AND status = 'reserved'
             "#,
         )
         .bind(reservation.ledger_id)
+        .bind(reason)
         .execute(&mut *tx)
         .await?;
 
@@ -266,8 +272,13 @@ impl Ledger {
 
     /// Reap stale reserved rows (e.g. process crash before finalization).
     /// Marks them unconfirmed and charges the reservation. Only rows older than `older_than_secs`
-    /// are affected to avoid racing active in-flight requests.
-    pub async fn reap_stale_reserved(&self, older_than_secs: i64) -> Result<u64, AppError> {
+    /// are affected to avoid racing active in-flight requests. Active in-process reservations
+    /// should be passed in `exclude` so long-running streams are not finalized mid-flight.
+    pub async fn reap_stale_reserved(
+        &self,
+        older_than_secs: i64,
+        exclude: &std::collections::HashSet<uuid::Uuid>,
+    ) -> Result<u64, AppError> {
         let rows = sqlx::query(
             r#"
             SELECT id, user_id, reserved_micro
@@ -290,7 +301,14 @@ impl Ledger {
                 user_id: row.get("user_id"),
                 reserved_micro: row.get("reserved_micro"),
             };
-            match self.unconfirmed(&reservation).await {
+            if exclude.contains(&reservation.ledger_id) {
+                tracing::debug!(ledger_id = %reservation.ledger_id, "skipping active reservation during reap");
+                continue;
+            }
+            match self
+                .unconfirmed(&reservation, "reaped_stale_reservation")
+                .await
+            {
                 Ok(true) => {
                     count += 1;
                     tracing::warn!(

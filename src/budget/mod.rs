@@ -1,7 +1,11 @@
 pub mod ledger;
 pub mod pricing;
 
+use std::collections::HashSet;
 use std::sync::Arc;
+
+use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use crate::budget::ledger::{Ledger, Reservation};
 use crate::error::AppError;
@@ -17,6 +21,7 @@ pub struct SettlementGuard {
     ledger: Option<Arc<Ledger>>,
     reservation: Option<Reservation>,
     metrics: Option<Arc<Metrics>>,
+    active_reservations: Option<Arc<Mutex<HashSet<Uuid>>>>,
 }
 
 impl SettlementGuard {
@@ -25,12 +30,24 @@ impl SettlementGuard {
             ledger,
             reservation,
             metrics: None,
+            active_reservations: None,
         }
     }
 
     pub fn with_metrics(mut self, metrics: Arc<Metrics>) -> Self {
         self.metrics = Some(metrics);
         self
+    }
+
+    pub fn with_active_reservations(mut self, active: Arc<Mutex<HashSet<Uuid>>>) -> Self {
+        self.active_reservations = Some(active);
+        self
+    }
+
+    async fn clear_active(active: &Option<Arc<Mutex<HashSet<Uuid>>>>, reservation: &Reservation) {
+        if let Some(active) = active {
+            active.lock().await.remove(&reservation.ledger_id);
+        }
     }
 
     pub async fn settle(
@@ -40,6 +57,7 @@ impl SettlementGuard {
         completion_tokens: i64,
     ) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
+            Self::clear_active(&self.active_reservations, &reservation).await;
             let applied = ledger
                 .settle(&reservation, actual_micro, prompt_tokens, completion_tokens)
                 .await?;
@@ -59,14 +77,15 @@ impl SettlementGuard {
         Ok(false)
     }
 
-    pub async fn unconfirmed(mut self) -> Result<bool, AppError> {
+    pub async fn unconfirmed(mut self, reason: &str) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
-            let applied = ledger.unconfirmed(&reservation).await?;
+            Self::clear_active(&self.active_reservations, &reservation).await;
+            let applied = ledger.unconfirmed(&reservation, reason).await?;
             if applied {
                 if let Some(m) = &self.metrics {
                     Metrics::inc(&m.reservations_unconfirmed);
                 }
-                tracing::warn!("ledger marked unconfirmed");
+                tracing::warn!(reason, "ledger marked unconfirmed");
             }
             return Ok(applied);
         }
@@ -75,6 +94,7 @@ impl SettlementGuard {
 
     pub async fn release(mut self, reason: &str) -> Result<bool, AppError> {
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
+            Self::clear_active(&self.active_reservations, &reservation).await;
             let applied = ledger.release(&reservation, reason).await?;
             if applied {
                 if let Some(m) = &self.metrics {
@@ -104,13 +124,17 @@ impl Drop for SettlementGuard {
         };
 
         let metrics = self.metrics.take();
+        let active = self.active_reservations.take();
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::error!("dropped reservation outside a tokio runtime; budget stays reserved");
             return;
         };
 
         handle.spawn(async move {
-            match ledger.unconfirmed(&reservation).await {
+            if let Some(active) = active {
+                active.lock().await.remove(&reservation.ledger_id);
+            }
+            match ledger.unconfirmed(&reservation, "dropped_guard").await {
                 Ok(true) => {
                     if let Some(m) = &metrics {
                         Metrics::inc(&m.reservations_unconfirmed);

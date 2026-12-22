@@ -12,7 +12,11 @@ pub fn prepare_payload(input: &Value, default_max_tokens: i64, stream: bool) -> 
         .get("max_tokens")
         .map(|v| v.is_number())
         .unwrap_or(false);
-    if !has_max_tokens {
+    let has_max_completion_tokens = payload
+        .get("max_completion_tokens")
+        .map(|v| v.is_number())
+        .unwrap_or(false);
+    if !has_max_tokens && !has_max_completion_tokens {
         payload["max_tokens"] = Value::from(default_max_tokens);
     }
 
@@ -49,6 +53,17 @@ mod tests {
             false,
         );
         assert_eq!(payload["max_tokens"], json!(32));
+    }
+
+    #[test]
+    fn preserves_client_max_completion_tokens_without_injecting_max_tokens() {
+        let payload = prepare_payload(
+            &json!({"model": "gpt-4o-mini", "max_completion_tokens": 64}),
+            1024,
+            false,
+        );
+        assert_eq!(payload["max_completion_tokens"], json!(64));
+        assert!(payload.get("max_tokens").is_none());
     }
 
     #[test]

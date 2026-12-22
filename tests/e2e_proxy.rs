@@ -115,6 +115,7 @@ async fn start_gateway(upstream_base_url: String) -> SocketAddr {
         metrics: Metrics::new(),
         circuit: CircuitBreaker::disabled(),
         stores: None,
+        active_reservations: Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new())),
     };
 
     spawn(build_router(state)).await

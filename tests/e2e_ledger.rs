@@ -171,6 +171,7 @@ async fn start_gateway_with_timeouts(
         metrics: Metrics::new(),
         circuit: CircuitBreaker::disabled(),
         stores: Some(Arc::new(stores)),
+        active_reservations: Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new())),
     };
     spawn(build_router(state)).await
 }

@@ -1,4 +1,8 @@
+use std::collections::HashSet;
 use std::sync::Arc;
+
+use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use crate::circuit::CircuitBreaker;
 use crate::config::{Config, ProviderConfig};
@@ -20,6 +24,9 @@ pub struct AppState {
     /// Present when the gateway is configured with storage.
     /// `None` in `AUTH_MODE=off` local/dev/test mode.
     pub stores: Option<Arc<Stores>>,
+    /// In-flight reservations owned by this process. The stale reaper must not
+    /// finalize these rows while the request is still active.
+    pub active_reservations: Arc<Mutex<HashSet<Uuid>>>,
 }
 
 impl AppState {

@@ -142,7 +142,7 @@ where
                             }
                         }
                         None => {
-                            if let Err(err) = guard.unconfirmed().await {
+                            if let Err(err) = guard.unconfirmed("missing_usage").await {
                                 tracing::error!(error = %err, "failed to mark streamed request unconfirmed");
                             }
                         }

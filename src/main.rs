@@ -51,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         circuit,
         config: config.clone(),
         stores: stores.map(Arc::new),
+        active_reservations: Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new())),
     };
 
     spawn_stale_reservation_reaper(state.clone());
@@ -78,6 +79,7 @@ fn spawn_stale_reservation_reaper(state: AppState) {
     };
     let interval = state.config.stale_reservation_reaper_interval;
     let max_age = state.config.stale_reservation_max_age;
+    let active_reservations = state.active_reservations.clone();
     if interval.as_secs() == 0 || max_age.as_secs() == 0 {
         return;
     }
@@ -87,7 +89,11 @@ fn spawn_stale_reservation_reaper(state: AppState) {
         let mut ticker = tokio::time::interval(interval);
         loop {
             ticker.tick().await;
-            match ledger.reap_stale_reserved(max_age.as_secs() as i64).await {
+            let exclude = active_reservations.lock().await.clone();
+            match ledger
+                .reap_stale_reserved(max_age.as_secs() as i64, &exclude)
+                .await
+            {
                 Ok(0) => {}
                 Ok(n) => tracing::warn!(reaped = n, "reaped stale reserved reservations"),
                 Err(err) => tracing::error!(error = %err, "stale reservation reaper failed"),

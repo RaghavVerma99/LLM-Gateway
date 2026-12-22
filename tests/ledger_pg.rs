@@ -151,7 +151,10 @@ async fn unconfirmed_charges_reservation_in_full() {
         )
         .await
         .unwrap();
-    ledger.unconfirmed(&reservation).await.unwrap();
+    ledger
+        .unconfirmed(&reservation, "missing_usage")
+        .await
+        .unwrap();
 
     let (reserved, spent): (i64, i64) =
         sqlx::query_as("SELECT reserved_micro, spent_micro FROM budgets WHERE user_id = $1")
