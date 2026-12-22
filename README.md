@@ -163,8 +163,11 @@ curl http://localhost:8080/v1/chat/completions \
 | `RETRY_MAX_ATTEMPTS` | Max attempts per provider for safe pre-body failures | `2` |
 | `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | Consecutive failures before opening circuit (`0` disables) | `3` |
 | `CIRCUIT_BREAKER_COOLDOWN_SECS` | Circuit open duration in seconds | `15` |
-| `ADMIN_TOKEN` | Token protecting `/stats` (also accepted as bearer) | unset (open in local/dev) |
+| `ADMIN_TOKEN` | Token protecting `/stats` and `/metrics` (also accepted as bearer) | unset (open in local/dev) |
+| `STALE_RESERVATION_REAPER_INTERVAL_SECS` | Interval for stale reserved-row reaper | `60` |
+| `STALE_RESERVATION_MAX_AGE_SECS` | Minimum age before a reserved row is reaped as unconfirmed | `300` |
 | `FAKE_PORT` | Fake provider port | `9999` |
+| `FAKE_ADMIN_TOKEN` | Token protecting fake provider `/__admin/*` endpoints | unset |
 
 ---
 
@@ -269,7 +272,7 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/ \
 - Cache is non-streaming only, exact-match, user-scoped, Redis TTL-based; no invalidation API.
 - Rate limits are fixed-window RPM per key only; spend is bounded by the budget ledger.
 - Budgets are lifetime caps; monthly periods are deferred. Actual settled cost can exceed the reserved estimate (charged as actual, overage is logged/metered).
-- Prompt tokens are estimated from payload bytes (`bytes/4 + 16`); settlement uses provider-reported usage.
+- Prompt tokens are estimated from payload bytes (`bytes/3 + 64`, conservative floor); settlement uses provider-reported usage.
 - The price table is hardcoded in `src/budget/pricing.rs` — unknown models are rejected before reservation.
 - Streamed settlement runs when the stream ends; dropped/missing-usage streams mark the row `unconfirmed` (cost is charged, not silently freed). Process crashes can leave rows `reserved` until the stale-reservation reaper/admin command reconciles them.
 - `AUTH_MODE=off` disables auth/rate-limit/budget enforcement and is intended for local demos and tests only.
