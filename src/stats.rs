@@ -41,9 +41,26 @@ pub struct ProviderCount {
     pub actual_micro: i64,
 }
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let max_len = a.len().max(b.len());
+    let mut diff: u8 = (a.len() ^ b.len()) as u8;
+    for i in 0..max_len {
+        let av = *a.get(i).unwrap_or(&0);
+        let bv = *b.get(i).unwrap_or(&0);
+        diff |= av ^ bv;
+    }
+    diff == 0
+}
+
 pub fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let Some(expected) = &state.config.admin_token else {
-        return Ok(()); // no admin token configured => allow (local/dev)
+        if state.config.allow_insecure_admin {
+            return Ok(()); // explicit local-dev opt-in
+        }
+        tracing::warn!("admin endpoint denied: ADMIN_TOKEN is not configured");
+        return Err(AppError::Unauthorized);
     };
 
     let provided = headers
@@ -58,7 +75,10 @@ pub fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(), AppErr
                 .map(str::to_string)
         });
 
-    if provided.as_deref() == Some(expected.as_str()) {
+    if provided
+        .as_deref()
+        .is_some_and(|p| constant_time_eq(p, expected.as_str()))
+    {
         Ok(())
     } else {
         Err(AppError::Unauthorized)
