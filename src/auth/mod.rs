@@ -97,12 +97,15 @@ pub async fn authenticate(pool: &PgPool, raw: &str) -> Result<UserContext, AppEr
     let (key_id, user_id, rpm_limit) = row.ok_or(AppError::Unauthorized)?;
 
     // Best-effort last-used tracking; never fail the request for it.
+    // Throttle writes to reduce DB load under traffic.
     let pool = pool.clone();
     tokio::spawn(async move {
-        let _ = sqlx::query("UPDATE api_keys SET last_used_at = now() WHERE id = $1")
-            .bind(key_id)
-            .execute(&pool)
-            .await;
+        let _ = sqlx::query(
+            "UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')",
+        )
+        .bind(key_id)
+        .execute(&pool)
+        .await;
     });
 
     Ok(UserContext {
