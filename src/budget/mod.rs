@@ -56,13 +56,18 @@ impl SettlementGuard {
         let reservation = reservation.clone();
         let handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            interval.tick().await; // consume immediate first tick
             loop {
                 interval.tick().await;
                 match ledger.touch_heartbeat(&reservation).await {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(err) => {
-                        tracing::warn!(error = %err, ledger_id = %reservation.ledger_id, "failed to refresh reservation heartbeat");
+                        tracing::warn!(
+                            error = %err,
+                            ledger_id = %reservation.ledger_id,
+                            "failed to refresh reservation heartbeat"
+                        );
                     }
                 }
             }

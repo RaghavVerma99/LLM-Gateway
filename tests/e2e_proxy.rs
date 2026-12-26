@@ -277,3 +277,121 @@ async fn rejects_unknown_models_before_calling_upstream() {
     assert_eq!(response.status(), 400);
     assert!(last_payload.lock().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn rejects_invalid_request_shape() {
+    let gateway = start_gateway("http://127.0.0.1:9".to_string()).await;
+    let client = reqwest::Client::new();
+
+    // missing messages
+    let response = client
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({"model":"fake-model"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+
+    // invalid max_tokens type
+    let response = client
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({
+            "model":"fake-model",
+            "messages":[{"role":"user","content":"hi"}],
+            "max_tokens":"oops"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+
+    // n too large
+    let response = client
+        .post(format!("http://{gateway}/v1/chat/completions"))
+        .json(&json!({
+            "model":"fake-model",
+            "messages":[{"role":"user","content":"hi"}],
+            "n": 999
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+}
+
+#[tokio::test]
+async fn admin_endpoints_require_token_when_not_insecure() {
+    let config = Config {
+        listen_addr: "127.0.0.1:0".to_string(),
+        providers: vec![ProviderConfig {
+            name: "test".to_string(),
+            base_url: "http://127.0.0.1:9".to_string(),
+            api_key: "test-upstream-key".to_string(),
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(30),
+        }],
+        max_body_bytes: 10 * 1024 * 1024,
+        auth_mode: AuthMode::Disabled,
+        default_max_tokens: 1024,
+        max_tokens_cap: 8192,
+        max_n: 10,
+        max_messages: 256,
+        cache_enabled: false,
+        cache_ttl: std::time::Duration::from_secs(300),
+        retry_max_attempts: 2,
+        circuit_breaker_failure_threshold: 0,
+        circuit_breaker_cooldown: std::time::Duration::from_secs(0),
+        stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
+        stale_reservation_max_age: std::time::Duration::from_secs(300),
+        admin_token: Some("secret".to_string()),
+        allow_insecure_admin: false,
+        demo_enabled: false,
+        database_url: None,
+        redis_url: None,
+    };
+    let mut providers = Vec::new();
+    for p in &config.providers {
+        let client = reqwest::Client::builder()
+            .connect_timeout(p.connect_timeout)
+            .read_timeout(p.read_timeout)
+            .build()
+            .unwrap();
+        providers.push(ProviderRuntime {
+            config: p.clone(),
+            client,
+        });
+    }
+    let state = AppState {
+        config: Arc::new(config),
+        providers: Arc::new(providers),
+        metrics: Metrics::new(),
+        circuit: CircuitBreaker::disabled(),
+        stores: None,
+        active_reservations: Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new())),
+    };
+    let gateway = spawn(build_router(state)).await;
+    let client = reqwest::Client::new();
+
+    let resp = client
+        .get(format!("http://{gateway}/metrics"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    let resp = client
+        .get(format!("http://{gateway}/metrics"))
+        .header("x-admin-token", "secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // demo disabled
+    let resp = client
+        .get(format!("http://{gateway}/demo"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+}
