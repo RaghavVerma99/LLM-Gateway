@@ -85,8 +85,11 @@ Notes:
 | `CIRCUIT_BREAKER_FAILURE_THRESHOLD` / `CIRCUIT_BREAKER_COOLDOWN_SECS` | `3` / `15` | In-memory breaker (`0` disables) |
 | `CACHE_ENABLED` / `CACHE_TTL_SECS` | `false` / `300` | Non-streaming exact-match cache |
 | `STALE_RESERVATION_REAPER_INTERVAL_SECS` / `STALE_RESERVATION_MAX_AGE_SECS` | `60` / `300` | Reaps stale `reserved` rows as `unconfirmed` (skips active in-process requests) |
-| `ADMIN_TOKEN` | unset | Protects `/stats` and `/metrics` (`x-admin-token` or bearer) |
-| `FAKE_PORT` / `FAKE_ADMIN_TOKEN` | `9999` / unset | Fake provider port/admin token |
+| `MAX_TOKENS_CAP` / `MAX_N` / `MAX_MESSAGES` | `8192` / `10` / `256` | Request-shape safety caps |
+| `ADMIN_TOKEN` | required in auth mode | Protects `/stats` and `/metrics` (`x-admin-token` or bearer); required unless `ALLOW_INSECURE_ADMIN=true` |
+| `ALLOW_INSECURE_ADMIN` | `false` | Local-dev escape hatch only; do not use in production |
+| `DEMO_ENABLED` | auth-mode dependent | Enables `/demo` UI (defaults off in auth mode, on in `AUTH_MODE=off`) |
+| `FAKE_PORT` / `FAKE_HOST` / `FAKE_ADMIN_TOKEN` | `9999` / `0.0.0.0` / unset | Fake provider bind/admin settings |
 
 See [`.env.example`](.env.example) for the full template.
 
