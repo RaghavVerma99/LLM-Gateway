@@ -55,13 +55,13 @@ async fn readyz(State(state): State<AppState>) -> Result<&'static str, AppError>
         sqlx::query("SELECT 1")
             .execute(&stores.pg)
             .await
-            .map_err(|err| AppError::Internal(format!("postgres readiness: {err}")))?;
+            .map_err(|err| AppError::ServiceUnavailable(format!("postgres readiness: {err}")))?;
 
         let mut redis = stores.redis.clone();
         let _: String = redis::cmd("PING")
             .query_async(&mut redis)
             .await
-            .map_err(|err| AppError::Internal(format!("redis readiness: {err}")))?;
+            .map_err(|err| AppError::ServiceUnavailable(format!("redis readiness: {err}")))?;
     }
 
     Ok("ready")
