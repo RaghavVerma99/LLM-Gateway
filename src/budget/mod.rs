@@ -22,16 +22,20 @@ pub struct SettlementGuard {
     reservation: Option<Reservation>,
     metrics: Option<Arc<Metrics>>,
     active_reservations: Option<Arc<Mutex<HashSet<Uuid>>>>,
+    heartbeat_abort: Option<tokio::task::AbortHandle>,
 }
 
 impl SettlementGuard {
     pub fn new(ledger: Option<Arc<Ledger>>, reservation: Option<Reservation>) -> Self {
-        Self {
+        let mut guard = Self {
             ledger,
             reservation,
             metrics: None,
             active_reservations: None,
-        }
+            heartbeat_abort: None,
+        };
+        guard.start_heartbeat();
+        guard
     }
 
     pub fn with_metrics(mut self, metrics: Arc<Metrics>) -> Self {
@@ -42,6 +46,34 @@ impl SettlementGuard {
     pub fn with_active_reservations(mut self, active: Arc<Mutex<HashSet<Uuid>>>) -> Self {
         self.active_reservations = Some(active);
         self
+    }
+
+    fn start_heartbeat(&mut self) {
+        let (Some(ledger), Some(reservation)) = (&self.ledger, &self.reservation) else {
+            return;
+        };
+        let ledger = ledger.clone();
+        let reservation = reservation.clone();
+        let handle = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                match ledger.touch_heartbeat(&reservation).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(err) => {
+                        tracing::warn!(error = %err, ledger_id = %reservation.ledger_id, "failed to refresh reservation heartbeat");
+                    }
+                }
+            }
+        });
+        self.heartbeat_abort = Some(handle.abort_handle());
+    }
+
+    fn stop_heartbeat(&mut self) {
+        if let Some(handle) = self.heartbeat_abort.take() {
+            handle.abort();
+        }
     }
 
     async fn clear_active(active: &Option<Arc<Mutex<HashSet<Uuid>>>>, reservation: &Reservation) {
@@ -56,6 +88,7 @@ impl SettlementGuard {
         prompt_tokens: i64,
         completion_tokens: i64,
     ) -> Result<bool, AppError> {
+        self.stop_heartbeat();
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
             Self::clear_active(&self.active_reservations, &reservation).await;
             let applied = ledger
@@ -78,6 +111,7 @@ impl SettlementGuard {
     }
 
     pub async fn unconfirmed(mut self, reason: &str) -> Result<bool, AppError> {
+        self.stop_heartbeat();
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
             Self::clear_active(&self.active_reservations, &reservation).await;
             let applied = ledger.unconfirmed(&reservation, reason).await?;
@@ -93,6 +127,7 @@ impl SettlementGuard {
     }
 
     pub async fn release(mut self, reason: &str) -> Result<bool, AppError> {
+        self.stop_heartbeat();
         if let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take()) {
             Self::clear_active(&self.active_reservations, &reservation).await;
             let applied = ledger.release(&reservation, reason).await?;
@@ -118,6 +153,7 @@ impl SettlementGuard {
 
 impl Drop for SettlementGuard {
     fn drop(&mut self) {
+        self.stop_heartbeat();
         let (Some(ledger), Some(reservation)) = (self.ledger.take(), self.reservation.take())
         else {
             return;

@@ -244,6 +244,17 @@ impl Ledger {
         Ok(())
     }
 
+    /// Refresh heartbeat for an in-flight reservation so other replicas do not reap it.
+    pub async fn touch_heartbeat(&self, reservation: &Reservation) -> Result<bool, AppError> {
+        let updated = sqlx::query(
+            "UPDATE usage_ledger SET last_heartbeat_at = now() WHERE id = $1 AND status = 'reserved'",
+        )
+        .bind(reservation.ledger_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(updated.rows_affected() > 0)
+    }
+
     /// Record a cache hit with no budget reservation/spend.
     pub async fn record_cache_hit(
         &self,
@@ -274,6 +285,7 @@ impl Ledger {
     /// Marks them unconfirmed and charges the reservation. Only rows older than `older_than_secs`
     /// are affected to avoid racing active in-flight requests. Active in-process reservations
     /// should be passed in `exclude` so long-running streams are not finalized mid-flight.
+    /// Heartbeat is used as a cross-instance safety signal: rows with a fresh heartbeat are skipped.
     pub async fn reap_stale_reserved(
         &self,
         older_than_secs: i64,
@@ -285,6 +297,7 @@ impl Ledger {
             FROM usage_ledger
             WHERE status = 'reserved'
               AND created_at < now() - make_interval(secs => $1)
+              AND last_heartbeat_at < now() - make_interval(secs => $1)
             ORDER BY created_at ASC
             LIMIT 500
             "#,
