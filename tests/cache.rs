@@ -57,6 +57,9 @@ async fn start_gateway(
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Required,
         default_max_tokens: 256,
+        max_tokens_cap: 8192,
+        max_n: 10,
+        max_messages: 256,
         cache_enabled,
         cache_ttl: Duration::from_secs(60),
         retry_max_attempts: 2,
@@ -65,6 +68,8 @@ async fn start_gateway(
         stale_reservation_reaper_interval: Duration::from_secs(0),
         stale_reservation_max_age: Duration::from_secs(300),
         admin_token: None,
+        allow_insecure_admin: true,
+        demo_enabled: true,
         database_url: Some("test".into()),
         redis_url: Some("test".into()),
     };

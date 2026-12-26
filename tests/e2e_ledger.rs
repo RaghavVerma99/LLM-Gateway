@@ -149,7 +149,12 @@ async fn start_gateway_with_timeouts(
         stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
         stale_reservation_max_age: std::time::Duration::from_secs(300),
         admin_token: None,
+        allow_insecure_admin: true,
+        demo_enabled: true,
         default_max_tokens: 256,
+        max_tokens_cap: 8192,
+        max_n: 10,
+        max_messages: 256,
         database_url: Some("test".into()),
         redis_url: Some("test".into()),
     };

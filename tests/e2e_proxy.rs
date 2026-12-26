@@ -81,6 +81,9 @@ fn test_config(upstream_base_url: String) -> Config {
         max_body_bytes: 10 * 1024 * 1024,
         auth_mode: AuthMode::Disabled,
         default_max_tokens: 1024,
+        max_tokens_cap: 8192,
+        max_n: 10,
+        max_messages: 256,
         cache_enabled: false,
         cache_ttl: std::time::Duration::from_secs(300),
         retry_max_attempts: 2,
@@ -89,6 +92,8 @@ fn test_config(upstream_base_url: String) -> Config {
         stale_reservation_reaper_interval: std::time::Duration::from_secs(0),
         stale_reservation_max_age: std::time::Duration::from_secs(300),
         admin_token: None,
+        allow_insecure_admin: true,
+        demo_enabled: true,
         database_url: None,
         redis_url: None,
     }

@@ -32,6 +32,9 @@ pub struct Config {
     // Gateway behaviour
     pub auth_mode: AuthMode,
     pub default_max_tokens: i64,
+    pub max_tokens_cap: i64,
+    pub max_n: i64,
+    pub max_messages: usize,
 
     // Cache (non-streaming only)
     pub cache_enabled: bool,
@@ -46,8 +49,10 @@ pub struct Config {
     pub stale_reservation_reaper_interval: Duration,
     pub stale_reservation_max_age: Duration,
 
-    // Optional admin token for dashboard/stats endpoints
+    // Admin/ops surface
     pub admin_token: Option<String>,
+    pub allow_insecure_admin: bool,
+    pub demo_enabled: bool,
 
     // Storage (required when auth_mode = Required)
     pub database_url: Option<String>,
@@ -90,6 +95,21 @@ impl Config {
         if default_max_tokens <= 0 {
             anyhow::bail!("DEFAULT_MAX_TOKENS must be > 0");
         }
+        let max_tokens_cap: i64 = env_parsed("MAX_TOKENS_CAP", 8192)?;
+        if max_tokens_cap <= 0 {
+            anyhow::bail!("MAX_TOKENS_CAP must be > 0");
+        }
+        if default_max_tokens > max_tokens_cap {
+            anyhow::bail!("DEFAULT_MAX_TOKENS must be <= MAX_TOKENS_CAP");
+        }
+        let max_n: i64 = env_parsed("MAX_N", 10)?;
+        if max_n <= 0 {
+            anyhow::bail!("MAX_N must be > 0");
+        }
+        let max_messages: usize = env_parsed("MAX_MESSAGES", 256)?;
+        if max_messages == 0 {
+            anyhow::bail!("MAX_MESSAGES must be > 0");
+        }
         let max_body_bytes: usize = env_parsed("MAX_BODY_BYTES", 10 * 1024 * 1024)?;
         if max_body_bytes == 0 {
             anyhow::bail!("MAX_BODY_BYTES must be > 0");
@@ -98,6 +118,16 @@ impl Config {
         if cache_enabled && cache_ttl_secs == 0 {
             anyhow::bail!("CACHE_TTL_SECS must be > 0 when CACHE_ENABLED=true");
         }
+        let allow_insecure_admin = parse_bool_env("ALLOW_INSECURE_ADMIN", false)?;
+        let demo_enabled = parse_bool_env("DEMO_ENABLED", auth_mode == AuthMode::Disabled)?;
+        let admin_token = env::var("ADMIN_TOKEN")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        if auth_mode == AuthMode::Required && admin_token.is_none() && !allow_insecure_admin {
+            anyhow::bail!(
+                "ADMIN_TOKEN is required when AUTH_MODE=required (set ALLOW_INSECURE_ADMIN=true only for local dev)"
+            );
+        }
 
         Ok(Self {
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
@@ -105,6 +135,9 @@ impl Config {
             max_body_bytes,
             auth_mode,
             default_max_tokens,
+            max_tokens_cap,
+            max_n,
+            max_messages,
             cache_enabled,
             cache_ttl: Duration::from_secs(cache_ttl_secs),
             retry_max_attempts,
@@ -121,9 +154,9 @@ impl Config {
                 "STALE_RESERVATION_MAX_AGE_SECS",
                 300,
             )?),
-            admin_token: env::var("ADMIN_TOKEN")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
+            admin_token,
+            allow_insecure_admin,
+            demo_enabled,
             database_url,
             redis_url,
         })
