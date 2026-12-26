@@ -334,16 +334,20 @@ pub async fn chat_completions(
         }
     };
 
+    let mut overage_micro: Option<i64> = None;
     let settled = match usage_from_json(&bytes) {
         Some((prompt_tokens, completion_tokens)) => {
             let actual = pricing::actual_cost_micro(prompt_tokens, completion_tokens, price);
             if actual > reserved_micro {
+                let overage = actual - reserved_micro;
+                overage_micro = Some(overage);
                 crate::metrics::Metrics::inc(&state.metrics.budget_overages);
                 tracing::warn!(
                     request_id = %request_id,
                     actual_micro = actual,
                     reserved_micro = reserved_micro,
-                    "actual cost exceeded reserved estimate"
+                    overage_micro = overage,
+                    "actual cost exceeded reserved estimate (charged actual, flagged overage)"
                 );
             }
             match guard.settle(actual, prompt_tokens, completion_tokens).await {
@@ -383,7 +387,15 @@ pub async fn chat_completions(
         }
     }
 
-    Ok(byte_response(status, &content_type, bytes))
+    let mut response = byte_response(status, &content_type, bytes);
+    if let Some(overage) = overage_micro {
+        if let Ok(value) = HeaderValue::from_str(&overage.to_string()) {
+            response
+                .headers_mut()
+                .insert("x-budget-overage-micro", value);
+        }
+    }
+    Ok(response)
 }
 
 fn validate_request_shape(input: &Value, state: &AppState) -> Result<(), AppError> {
