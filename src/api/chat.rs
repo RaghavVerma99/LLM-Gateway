@@ -118,6 +118,11 @@ pub async fn chat_completions(
     } else {
         None
     };
+    let cache_status = if cache_key.is_some() {
+        "miss"
+    } else {
+        "bypass"
+    };
     if let (Some(cache_key), Some(stores), Some(ledger_ref)) = (&cache_key, &state.stores, &ledger)
     {
         let mut redis = stores.redis.clone();
@@ -131,11 +136,10 @@ pub async fn chat_completions(
                 }
                 crate::metrics::Metrics::inc(&state.metrics.cache_hits);
                 tracing::info!(request_id = %request_id, model = %model, "cache hit");
-                return Ok(byte_response(
-                    StatusCode::OK,
-                    &hit.content_type,
-                    hit.body.into(),
-                ));
+                let mut resp = byte_response(StatusCode::OK, &hit.content_type, hit.body.into());
+                resp.headers_mut()
+                    .insert("x-cache", HeaderValue::from_static("hit"));
+                return Ok(resp);
             }
             Ok(None) => {
                 crate::metrics::Metrics::inc(&state.metrics.cache_misses);
@@ -388,6 +392,9 @@ pub async fn chat_completions(
     }
 
     let mut response = byte_response(status, &content_type, bytes);
+    response
+        .headers_mut()
+        .insert("x-cache", HeaderValue::from_static(cache_status));
     if let Some(overage) = overage_micro {
         if let Ok(value) = HeaderValue::from_str(&overage.to_string()) {
             response
