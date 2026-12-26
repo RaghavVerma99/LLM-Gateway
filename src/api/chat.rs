@@ -232,6 +232,9 @@ pub async fn chat_completions(
                         if provider_failure {
                             state.circuit.record_failure(&runtime.config.name).await;
                             crate::metrics::Metrics::inc(&state.metrics.upstream_failures);
+                        } else {
+                            // Provider responded definitively; clear any half-open probe.
+                            state.circuit.record_success(&runtime.config.name).await;
                         }
                     }
                     selected = Some((runtime.config.name.clone(), response));
