@@ -26,5 +26,43 @@ services:
       timeout: 3s
       retries: 10
 
+  fake_provider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["fake_provider"]
+    environment:
+      FAKE_PORT: "9999"
+      FAKE_ADMIN_TOKEN: ${FAKE_ADMIN_TOKEN:-demo-admin-token}
+    ports:
+      - "9999:9999"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["llm-gateway"]
+    environment:
+      AUTH_MODE: ${AUTH_MODE:-off}
+      LISTEN_ADDR: 0.0.0.0:8080
+      UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL:-http://fake_provider:9999}
+      UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-demo-key}
+      UPSTREAM_NAME: ${UPSTREAM_NAME:-fake}
+      DATABASE_URL: ${DATABASE_URL:-postgres://gateway:gateway@postgres:5432/gateway}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-demo-admin-token}
+      ALLOW_INSECURE_ADMIN: ${ALLOW_INSECURE_ADMIN:-true}
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      CACHE_ENABLED: ${CACHE_ENABLED:-false}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      fake_provider:
+        condition: service_started
+
 volumes:
   pgdata:
