@@ -22,13 +22,16 @@ pub fn build_router(state: AppState) -> Router {
     let request_id_header = HeaderName::from_static("x-request-id");
 
     // Health endpoints stay public; probes must not need an API key.
-    let public = Router::new()
+    let mut public = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics_handler))
-        .route("/demo", get(demo_page))
         .route("/dashboard", get(stats_page))
         .route("/stats", get(stats_handler));
+
+    if state.config.demo_enabled {
+        public = public.route("/demo", get(demo_page));
+    }
 
     let protected = Router::new()
         .route("/v1/chat/completions", post(chat_completions))
