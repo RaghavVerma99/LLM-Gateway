@@ -2,7 +2,7 @@
 
 A Rust gateway that sits between your app and LLM providers. It exposes one OpenAI-compatible API and handles auth, rate limits, budget reservation/settlement, retries/fallback, and exact-match caching.
 
-**Status:** Phase 1–3 complete, Phase 4–5 core implemented (hardening in progress). See [`docs/PLAN.md`](docs/PLAN.md) for audited status and [`docs/PARTIAL_ACTIONS.md`](docs/PARTIAL_ACTIONS.md) for remaining work.
+**Status:** Phase 1–3 complete, Phase 4–5 core implemented (hardening in progress). See [`docs/AUDIT_AND_PLAN_2026-12-26.md`](docs/AUDIT_AND_PLAN_2026-12-26.md) for the latest audit, action checklist, and deployment plan.
 
 ## What it does
 
