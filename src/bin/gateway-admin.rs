@@ -170,7 +170,7 @@ async fn main() -> anyhow::Result<()> {
         Command::ListUnconfirmed { limit } => {
             let rows = sqlx::query(
                 r#"
-                SELECT id, request_id, user_id, model, provider, reserved_micro, actual_micro, created_at
+                SELECT id, request_id, user_id, model, provider, reserved_micro, actual_micro, error, reconciled_note, created_at
                 FROM usage_ledger
                 WHERE status = 'unconfirmed'
                 ORDER BY created_at DESC
@@ -189,12 +189,16 @@ async fn main() -> anyhow::Result<()> {
                 let provider: String = row.get("provider");
                 let reserved_micro: i64 = row.get("reserved_micro");
                 let actual_micro: Option<i64> = row.get("actual_micro");
+                let error: Option<String> = row.try_get("error").ok();
+                let reconciled_note: Option<String> = row.try_get("reconciled_note").ok();
                 let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
                 println!(
-                    "ledger_id={id} request_id={request_id} user_id={user_id} model={model} provider={provider} reserved_micro={reserved_micro} actual_micro={} created_at={}",
+                    "ledger_id={id} request_id={request_id} user_id={user_id} model={model} provider={provider} reserved_micro={reserved_micro} actual_micro={} error={} reconciled_note={} created_at={}",
                     actual_micro
                         .map(|v| v.to_string())
                         .unwrap_or_else(|| "-".into()),
+                    error.unwrap_or_else(|| "-".into()),
+                    reconciled_note.unwrap_or_else(|| "-".into()),
                     created_at.to_rfc3339()
                 );
             }
@@ -236,7 +240,8 @@ async fn main() -> anyhow::Result<()> {
                 UPDATE usage_ledger
                 SET status = 'reconciled',
                     actual_micro = $2,
-                    error = COALESCE(error, $3),
+                    reconciled_note = $3,
+                    reconciled_at = now(),
                     settled_at = COALESCE(settled_at, now())
                 WHERE id = $1 AND status = 'unconfirmed'
                 "#,
