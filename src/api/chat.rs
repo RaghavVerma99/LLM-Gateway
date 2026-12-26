@@ -46,12 +46,22 @@ pub async fn chat_completions(
     let price =
         pricing::price_for(&model).ok_or_else(|| AppError::ModelNotSupported(model.clone()))?;
 
-    let max_tokens = requested_max_tokens(&input, state.config.default_max_tokens);
-    let n = input
-        .get("n")
-        .and_then(Value::as_i64)
-        .filter(|v| *v > 0)
-        .unwrap_or(1);
+    validate_request_shape(&input, &state)?;
+
+    let max_tokens = requested_max_tokens(&input, state.config.default_max_tokens)?;
+    if max_tokens > state.config.max_tokens_cap {
+        return Err(AppError::BadRequest(format!(
+            "max_tokens exceeds MAX_TOKENS_CAP ({})",
+            state.config.max_tokens_cap
+        )));
+    }
+    let n = requested_n(&input)?;
+    if n > state.config.max_n {
+        return Err(AppError::BadRequest(format!(
+            "n exceeds MAX_N ({})",
+            state.config.max_n
+        )));
+    }
 
     let payload_bytes = serde_json::to_vec(&input).map(|v| v.len()).unwrap_or(0);
     let prompt_tokens_estimate = pricing::estimate_prompt_tokens(payload_bytes);
@@ -376,13 +386,61 @@ pub async fn chat_completions(
     Ok(byte_response(status, &content_type, bytes))
 }
 
-fn requested_max_tokens(input: &Value, default_max_tokens: i64) -> i64 {
-    input
+fn validate_request_shape(input: &Value, state: &AppState) -> Result<(), AppError> {
+    let Some(messages) = input.get("messages").and_then(Value::as_array) else {
+        return Err(AppError::BadRequest(
+            "messages must be an array".to_string(),
+        ));
+    };
+    if messages.is_empty() {
+        return Err(AppError::BadRequest(
+            "messages must not be empty".to_string(),
+        ));
+    }
+    if messages.len() > state.config.max_messages {
+        return Err(AppError::BadRequest(format!(
+            "messages exceeds MAX_MESSAGES ({})",
+            state.config.max_messages
+        )));
+    }
+    if let Some(n) = input.get("n") {
+        if !n.is_i64() && !n.is_u64() {
+            return Err(AppError::BadRequest("n must be an integer".to_string()));
+        }
+    }
+    for field in ["max_tokens", "max_completion_tokens"] {
+        if let Some(v) = input.get(field) {
+            if !(v.is_i64() || v.is_u64()) {
+                return Err(AppError::BadRequest(format!("{field} must be an integer")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn requested_n(input: &Value) -> Result<i64, AppError> {
+    let n = input.get("n").and_then(Value::as_i64).unwrap_or(1);
+    if n <= 0 {
+        return Err(AppError::BadRequest("n must be > 0".to_string()));
+    }
+    // max_n is enforced via state in caller; keep simple here.
+    Ok(n)
+}
+
+fn requested_max_tokens(input: &Value, default_max_tokens: i64) -> Result<i64, AppError> {
+    let raw = input
         .get("max_completion_tokens")
-        .and_then(Value::as_i64)
-        .or_else(|| input.get("max_tokens").and_then(Value::as_i64))
-        .unwrap_or(default_max_tokens)
-        .max(1)
+        .or_else(|| input.get("max_tokens"));
+    let value = match raw {
+        None => default_max_tokens,
+        Some(v) => v.as_i64().ok_or_else(|| {
+            AppError::BadRequest("max token field must be an integer".to_string())
+        })?,
+    };
+    if value <= 0 {
+        return Err(AppError::BadRequest("max tokens must be > 0".to_string()));
+    }
+    Ok(value)
 }
 
 fn cache_bypass_requested(input: &Value) -> bool {
